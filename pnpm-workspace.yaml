@@ -1,0 +1,15 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+onlyBuiltDependencies:
+  - "@prisma/engines"
+  - prisma
+  - "@nestjs/core"
+  - esbuild
+  - sharp
+  - unrs-resolver
+# BullMQ 6 treats ioredis as optional; make it resolvable from bullmq under pnpm's strict layout.
+packageExtensions:
+  bullmq:
+    dependencies:
+      ioredis: ">=5"

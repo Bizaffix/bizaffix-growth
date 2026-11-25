@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/.env
+**/.env.local
+**/*.tsbuildinfo
+apps/api/src/generated
+.git
+docs
+.local-services
+**/.test-dist
+**/.impeccable
+**/*.log

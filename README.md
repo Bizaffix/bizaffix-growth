@@ -1,0 +1,106 @@
+# Bizaffix AI Growth Platform
+
+AI-powered lead generation, website intelligence and sales pipeline for Bizaffix.
+This repository holds **Release 1 (Foundation)** and **Release 2 (Outreach)**. HR and internal task management stay in Bizaffix's existing tools.
+
+![Website audit report](docs/screenshots/audit-report.png)
+
+## What works today
+
+| Area | Features |
+| --- | --- |
+| **Auth & roles** | Register/login (JWT), organizations, roles `ADMIN` / `SALES` / `VIEWER`. Every table is scoped by `organizationId`, so the app is ready to become multi-tenant SaaS. |
+| **Website Audit Agent** | Enter a URL → background job crawls the site and checks **SEO, security headers, HTTPS, mobile, accessibility, technical (robots/sitemap/broken links/TTFB), content & conversion, images**, plus **Core Web Vitals via Google PageSpeed**. Produces an overall score, category scores, prioritized findings with fixes, recommended Bizaffix services, an AI executive summary and an outreach opener. Print-ready report (Save as PDF). |
+| **CRM & pipeline** | Companies, contacts, leads with stages `Discovered → Qualified → Outreach → Interested → Meeting Booked → Proposal → Negotiation → Won/Lost`, priority, deal value, score, notes timeline, table + board views. Duplicate protection by website domain. One click turns an audit into a lead. |
+| **Lead Generation (Google Maps Agent)** | Search businesses by type and location (Places API), see opportunity signals (no website, low rating, established), import selected businesses into the CRM. Results are kept for 30 days to match Google's caching rules. **Free alternative: OpenStreetMap** (no key): Nominatim finds the city, then the Overpass API returns matching businesses (plain words like "dentist" or "real estate" map to OSM tags). If the public Overpass servers are busy it falls back to Nominatim (max 40 results). No ratings on OSM. Data © OpenStreetMap contributors (ODbL). Optional `OSM_OVERPASS_URL` (comma-separated) and `OSM_NOMINATIM_URL` override the servers. |
+| **Company Research Agent** | Reads the homepage and up to 3 About/Services/Contact pages. Pulls out a summary, services, size, public business emails, social links, website technology, likely needs for Bizaffix services and talking points. The AI profile needs Claude; without it a basic profile is built from rules. |
+| **Lead Qualification Agent** | Scores every lead 0–100 (High/Medium/Low) from target industry, target market, website audit score, how reachable they are, Google reviews and research findings. Every point comes with a reason. A new lead scoring 60 or more moves to *Qualified* automatically. |
+| **Visitor Analytics** | Connect a Google account (OAuth) and pick a GA4 property and/or Search Console site. Shows visitors, sessions, engagement, real-time users, daily trend, traffic sources, countries/cities, devices, browsers, landing/top pages, new vs returning, and search queries (clicks, impressions, CTR, position). |
+| **Team** | Admins add members with a role and temporary password, change roles, and remove members. The last admin can't be removed. |
+| **Overview dashboard** | Lead, qualification, meeting, win and revenue totals; audit stats; recent activity. |
+| **Agent audit log** | Every agent run is stored (`AgentRun`) with input, output, error and timing, as the base for human-approval workflows. |
+| **Autopilot** | Daily rules ("dental clinic" in "Dubai", up to N new businesses/day, min score, sequence, run hour in `OUTREACH_TIMEZONE`). Each run searches (OpenStreetMap or Google), imports new businesses (website first), and the usual agents research, audit and score them. About 10 minutes later, leads scoring at or above the minimum that have an email are added to the rule's sequence. First emails still wait for approval. Failed searches retry in an hour. Funnel per rule: found → qualified → in outreach → replied → interested. |
+| **Reply drafts + booking** | When a reply is classified *Interested* or *Question*, the **Reply Writer Agent** drafts the answer (answers the question honestly, no invented prices) with the lead's personal **booking link**, and it waits in Approvals next to their message. **Send reply** goes out right away in the same thread (no unsubscribe footer: it's a 1:1 reply). Any reply can be drafted by hand ("Draft reply with booking link"). The **built-in booking page** (`/book/<signed token>`, no login) shows free slots (`BOOKING_*` settings, `OUTREACH_TIMEZONE`, shown in the visitor's own timezone). Booking saves a Meeting, moves the lead to *Meeting booked*, emails a calendar invite (.ics) to the lead and to our mailbox, and notifies the team. No double-booking; rebooking replaces the earlier meeting; cancelling sends a cancellation invite. Meetings tab in Outreach. |
+| **My Websites (daily site monitor)** | Add websites you look after (yours or clients'). Each is audited right away and then every day at a chosen hour (`OUTREACH_TIMEZONE`). Each check is compared with the previous one: score change, category changes, **new issues**, **fixed issues**, and a prioritized **"what to fix today"** list (new problems first). A "Daily website checks" notification is sent; failed checks notify too. Score trend and links to the full audit report. Daily checks are kept off the Website Audits list. |
+| **Notifications** | Bell with unread count (sidebar and mobile bar) plus **browser push** (Web Push, VAPID keys `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT`). Events: lead replies (interested ones flagged), new emails waiting for approval (grouped), Autopilot imports, and problems (bounces, failed sends, failed Autopilot searches). Lead events go to the lead owner, others to all Admin and Sales members. Each user turns push on per device and picks which types pop up. iPhone needs the app added to the Home Screen (manifest included). Push needs HTTPS in production (localhost is fine for testing). |
+| **Outreach (Release 2)** | Multi-step **sequences** (first message + timed follow-ups) over **email (SMTP)** and **WhatsApp (Meta Cloud API, opted-in contacts only)**. The **Outreach Writer Agent** writes each email from research + audit findings (or you write templates with `{{placeholders}}`). A person **approves every first message**; follow-ups send automatically inside sending hours and a daily limit, threaded as replies. The **IMAP reader** picks up replies and bounces; the **Reply Classifier Agent** sorts them (interested, question, not interested, out of office, unsubscribe, wrong person), **stops the sequence on reply** and moves interested leads to *Interested*. **A/B variants** per step with sent / opened / replied / interested stats. One-click unsubscribe (RFC 8058), suppression list, do-not-contact, postal address footer. Public business emails found by Research become contacts automatically when a lead is enrolled. |
+
+## Architecture
+
+```
+apps/
+  api/       NestJS 12 · Prisma 7 + PostgreSQL · BullMQ + Redis · Claude API
+    src/auth        JWT guard (global), roles guard, register/login
+    src/leads       CRM: companies, contacts, leads, activities, pipeline
+    src/audit       Website Audit Agent: safe crawler → analyzer → AI summary (queue worker)
+    src/llm         Provider-agnostic LLM service (structured JSON output)
+    src/agents      AgentRun logging + run log API
+    src/dashboard   CEO overview metrics
+    src/discovery   Google Maps Agent (Places API New) + import
+    src/intel       Company Research + Lead Qualification agents (queue worker)
+    src/analytics   Google OAuth, GA4 Data/Admin API, Search Console API
+    src/team        Members and roles
+  web/       Next.js 16 (App Router) · Tailwind CSS 4 · SWR
+packages/
+  shared/    Constants and types shared by API and web (stages, audit categories, services)
+```
+
+It's a modular monolith: each department is a NestJS module, and long-running work runs in BullMQ queues so it can later move to separate worker processes.
+
+### Security notes
+- **SSRF protection:** audits fetch user-supplied URLs, so every request (and every redirect hop) is checked. Private and internal IPs, `localhost` and non-standard ports are blocked. Body size and time are capped.
+- Passwords are hashed with bcrypt (cost 12). The JWT secret must be at least 32 characters.
+- Google refresh tokens are encrypted at rest (AES-256-GCM, `ENCRYPTION_KEY`). The OAuth `state` is a signed token that expires in 10 minutes, which protects the callback.
+- Research collects only public **business** contact details published on the company's own website. Contacts have a `doNotContact` flag that the scoring and future outreach respect.
+- The AI summary is told to report only findings that the checks actually produced. If no LLM is configured, or a call fails, a deterministic rule-based summary is used.
+
+## Getting started
+
+Requirements: Node 22+, pnpm 10, Docker (or your own PostgreSQL 16+ and Redis 7+).
+
+```bash
+pnpm install
+docker compose up -d                       # PostgreSQL + Redis
+cp .env.example apps/api/.env              # then edit JWT_SECRET, ANTHROPIC_API_KEY, PAGESPEED_API_KEY
+echo "NEXT_PUBLIC_API_URL=http://localhost:4000/api" > apps/web/.env.local
+pnpm db:migrate                            # creates the database schema
+pnpm dev                                   # API on :4000, web on :3000
+```
+
+Open http://localhost:3000, create an account (you become the ADMIN of a new organization) and run your first audit.
+
+### Environment variables (`apps/api/.env`)
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | yes | PostgreSQL connection string |
+| `REDIS_URL` | yes | Redis for the job queues |
+| `JWT_SECRET` | yes | 32+ random characters (`openssl rand -hex 32`) |
+| `WEB_ORIGIN` | yes | Allowed CORS origin(s), comma-separated |
+| `LLM_PROVIDER` / `ANTHROPIC_API_KEY` / `LLM_MODEL` | no | AI summaries. Without a key, rule-based summaries are used. |
+| `PAGESPEED_API_KEY` | recommended | Google PageSpeed Insights (Core Web Vitals and Lighthouse scores). Without a key Google rate-limits heavily and performance shows "n/a". |
+| `ENCRYPTION_KEY` | yes | 64 hex chars (`openssl rand -hex 32`). Encrypts Google tokens. Don't change it after go-live. |
+| `GOOGLE_PLACES_API_KEY` | for Lead Generation | Google Places API (New) |
+| `GOOGLE_OAUTH_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | for Visitor Analytics | OAuth web client; redirect URI = `<api-url>/api/integrations/google/callback` |
+| `TARGET_INDUSTRIES` / `TARGET_COUNTRIES` | no | Tune lead scoring (comma-separated, lowercase) |
+
+## Deploying (Coolify)
+
+`docker-compose.prod.yml` runs Postgres, Redis, the API (it applies database migrations on start) and the web app.
+In Coolify, create a **Docker Compose** resource from this repository, choose `docker-compose.prod.yml`, set the variables listed in that file, and attach domains: e.g. `app.example.com` → `web:3000` and `api.example.com` → `api:4000`.
+`PUBLIC_API_URL` must be the public API URL ending in `/api`. It is baked into the web build, so redeploy the web app after changing it.
+Also set `PUBLIC_WEB_URL` (booking links), `WEB_ORIGIN` (the web URL, for CORS), the outreach mailbox (`SMTP_*`, `IMAP_*`, `OUTREACH_*`), `VAPID_*` (keep the same keys forever) and the optional `BOOKING_*` / `WHATSAPP_*` values; every variable the API reads is listed in `docker-compose.prod.yml`. Ports are internal only (`expose`): Coolify's proxy serves both apps over HTTPS. Run only one copy of the API per mailbox (stop local `npm run dev`), so replies and sends aren't processed twice.
+
+### Tests
+
+```bash
+pnpm --filter @bizaffix/api test     # audit analyzer + SSRF protection unit tests
+```
+
+## Roadmap
+
+**Release 1: done.** Polish backlog: server-generated branded PDF, email invites and password reset, httpOnly-cookie sessions, a first-party tracking script for sites without GA4.
+
+**Release 2: done.** AI email outreach (SMTP/IMAP), sequences, approvals, reply classification, WhatsApp for opted-in leads, A/B tests. Settings are listed under "Outreach" in `.env.example`; the in-app **Outreach → Setup** tab shows what is connected. Polish backlog: Gmail OAuth sending, per-user mailboxes and mailbox rotation, click tracking, a reply composer inside the app.
+**Release 3:** inbound voice agent, call summaries, meeting booking, workflow automation.
+**Release 4:** competitor and market intelligence, AI reporting, attribution.

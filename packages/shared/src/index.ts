@@ -1,0 +1,160 @@
+/**
+ * Shared constants and types used by both the API and the web app.
+ * Keep this package dependency-free so it can be imported anywhere.
+ */
+
+export const LEAD_STAGES = [
+  'DISCOVERED',
+  'QUALIFIED',
+  'OUTREACH',
+  'INTERESTED',
+  'MEETING_BOOKED',
+  'PROPOSAL',
+  'NEGOTIATION',
+  'WON',
+  'LOST',
+] as const;
+export type LeadStage = (typeof LEAD_STAGES)[number];
+
+export const LEAD_STAGE_LABELS: Record<LeadStage, string> = {
+  DISCOVERED: 'Discovered',
+  QUALIFIED: 'Qualified',
+  OUTREACH: 'Outreach',
+  INTERESTED: 'Interested',
+  MEETING_BOOKED: 'Meeting booked',
+  PROPOSAL: 'Proposal',
+  NEGOTIATION: 'Negotiation',
+  WON: 'Won',
+  LOST: 'Lost',
+};
+
+export const LEAD_PRIORITIES = ['HIGH', 'MEDIUM', 'LOW'] as const;
+export type LeadPriority = (typeof LEAD_PRIORITIES)[number];
+
+export const ROLES = ['ADMIN', 'SALES', 'VIEWER'] as const;
+export type Role = (typeof ROLES)[number];
+
+/* ---------------- Website audit ---------------- */
+
+export const AUDIT_CATEGORIES = [
+  'performance',
+  'seo',
+  'security',
+  'accessibility',
+  'mobile',
+  'technical',
+  'content',
+  'images',
+] as const;
+export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
+
+export const AUDIT_CATEGORY_LABELS: Record<AuditCategory, string> = {
+  performance: 'Performance',
+  seo: 'SEO',
+  security: 'Security',
+  accessibility: 'Accessibility',
+  mobile: 'Mobile',
+  technical: 'Technical',
+  content: 'Content',
+  images: 'Images',
+};
+
+export type Severity = 'critical' | 'warning' | 'info';
+
+export interface AuditFinding {
+  category: AuditCategory;
+  severity: Severity;
+  title: string;
+  detail: string;
+  recommendation: string;
+}
+
+export type AuditScores = Partial<Record<AuditCategory, number | null>>;
+
+export type AuditStatus = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+
+/** Services Bizaffix can recommend from audit findings. */
+export const BIZAFFIX_SERVICES = {
+  WEBSITE_REDESIGN: 'Website Redesign & Development',
+  PERFORMANCE: 'Performance Optimization',
+  SEO: 'SEO Services',
+  SECURITY: 'Security Hardening',
+  ACCESSIBILITY: 'Accessibility (WCAG) Remediation',
+  CONTENT: 'Content & Conversion Optimization',
+  AI_AUTOMATION: 'AI Chatbot & Automation',
+} as const;
+export type BizaffixServiceKey = keyof typeof BIZAFFIX_SERVICES;
+
+export interface RecommendedService {
+  key: BizaffixServiceKey;
+  name: string;
+  reason: string;
+}
+
+export interface AuditAiSummary {
+  executiveSummary: string;
+  topPriorities: string[];
+  outreachHook: string;
+}
+
+/* ---------------- Outreach (Release 2) ---------------- */
+
+export const CHANNELS = ['EMAIL', 'WHATSAPP'] as const;
+export type Channel = (typeof CHANNELS)[number];
+
+export const SEQUENCE_STATUSES = ['DRAFT', 'ACTIVE', 'PAUSED', 'ARCHIVED'] as const;
+export type SequenceStatus = (typeof SEQUENCE_STATUSES)[number];
+
+export const ENROLLMENT_STATUSES = ['ACTIVE', 'PAUSED', 'REPLIED', 'COMPLETED', 'STOPPED', 'UNSUBSCRIBED', 'BOUNCED'] as const;
+export type EnrollmentStatus = (typeof ENROLLMENT_STATUSES)[number];
+
+export const MESSAGE_STATUSES = ['PENDING_APPROVAL', 'QUEUED', 'SENDING', 'SENT', 'FAILED', 'REJECTED', 'RECEIVED'] as const;
+export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
+
+export const MESSAGE_STATUS_LABELS: Record<MessageStatus, string> = {
+  PENDING_APPROVAL: 'Needs approval',
+  QUEUED: 'Scheduled',
+  SENDING: 'Sending',
+  SENT: 'Sent',
+  FAILED: 'Failed',
+  REJECTED: 'Rejected',
+  RECEIVED: 'Reply',
+};
+
+export const REPLY_CLASSES = [
+  'INTERESTED',
+  'QUESTION',
+  'NOT_INTERESTED',
+  'OUT_OF_OFFICE',
+  'UNSUBSCRIBE',
+  'WRONG_PERSON',
+  'BOUNCE',
+  'OTHER',
+] as const;
+export type ReplyClass = (typeof REPLY_CLASSES)[number];
+
+export const REPLY_CLASS_LABELS: Record<ReplyClass, string> = {
+  INTERESTED: 'Interested',
+  QUESTION: 'Question',
+  NOT_INTERESTED: 'Not interested',
+  OUT_OF_OFFICE: 'Out of office',
+  UNSUBSCRIBE: 'Unsubscribe',
+  WRONG_PERSON: 'Wrong person',
+  BOUNCE: 'Bounced',
+  OTHER: 'Other',
+};
+
+/** Placeholders usable in subject/body templates and WhatsApp template params. */
+export const OUTREACH_PLACEHOLDERS = {
+  company: 'Company name',
+  firstName: 'Contact first name (or "there")',
+  contactName: 'Contact full name',
+  website: 'Company website',
+  domain: 'Company domain',
+  city: 'Company city',
+  industry: 'Company industry',
+  auditScore: 'Latest website audit score',
+  auditHook: 'AI outreach hook from the latest audit',
+  senderName: 'Your name (sender)',
+} as const;
+export type OutreachPlaceholder = keyof typeof OUTREACH_PLACEHOLDERS;

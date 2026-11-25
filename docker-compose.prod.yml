@@ -1,0 +1,104 @@
+# Production stack (works as a Coolify "Docker Compose" resource).
+# Set the variables in Coolify's Environment tab or in a .env file next to this file.
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bizaffix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: bizaffix_growth
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bizaffix -d bizaffix_growth"]
+      interval: 10s
+      retries: 5
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    environment:
+      DATABASE_URL: postgresql://bizaffix:${POSTGRES_PASSWORD}@postgres:5432/bizaffix_growth
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY}
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}
+      PAGESPEED_API_KEY: ${PAGESPEED_API_KEY:-}
+      GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
+      TARGET_INDUSTRIES: ${TARGET_INDUSTRIES:-}
+      TARGET_COUNTRIES: ${TARGET_COUNTRIES:-}
+      # Public addresses (unsubscribe/open links, booking links, WhatsApp webhook)
+      PUBLIC_API_URL: ${PUBLIC_API_URL:?set PUBLIC_API_URL}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:?set PUBLIC_WEB_URL}
+      # Outreach mailbox (SMTP send + IMAP replies)
+      OUTREACH_FROM_NAME: ${OUTREACH_FROM_NAME:-}
+      OUTREACH_FROM_EMAIL: ${OUTREACH_FROM_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      IMAP_HOST: ${IMAP_HOST:-}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_SECURE: ${IMAP_SECURE:-true}
+      IMAP_USER: ${IMAP_USER:-}
+      IMAP_PASS: ${IMAP_PASS:-}
+      OUTREACH_DAILY_LIMIT: ${OUTREACH_DAILY_LIMIT:-40}
+      OUTREACH_MAX_PER_MINUTE: ${OUTREACH_MAX_PER_MINUTE:-2}
+      OUTREACH_SEND_HOURS: ${OUTREACH_SEND_HOURS:-9-17}
+      OUTREACH_SEND_DAYS: ${OUTREACH_SEND_DAYS:-1-5}
+      OUTREACH_TIMEZONE: ${OUTREACH_TIMEZONE:-UTC}
+      OUTREACH_TRACK_OPENS: ${OUTREACH_TRACK_OPENS:-true}
+      OUTREACH_PHYSICAL_ADDRESS: ${OUTREACH_PHYSICAL_ADDRESS:-}
+      # WhatsApp (optional)
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v23.0}
+      WHATSAPP_DAILY_LIMIT: ${WHATSAPP_DAILY_LIMIT:-100}
+      # Push notifications (keep the same keys forever, or everyone must re-enable push)
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Booking page
+      BOOKING_MEETING_LINK: ${BOOKING_MEETING_LINK:-}
+      BOOKING_DURATION_MIN: ${BOOKING_DURATION_MIN:-30}
+      BOOKING_HOURS: ${BOOKING_HOURS:-10-17}
+      BOOKING_DAYS: ${BOOKING_DAYS:-1-5}
+      BOOKING_DAYS_AHEAD: ${BOOKING_DAYS_AHEAD:-14}
+      BOOKING_MIN_NOTICE_HOURS: ${BOOKING_MIN_NOTICE_HOURS:-12}
+    expose: ["4000"]  # Coolify's proxy routes https://api.yourdomain → api:4000
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      retries: 3
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:?set PUBLIC_API_URL}
+    restart: unless-stopped
+    depends_on: [api]
+    expose: ["3000"]  # Coolify's proxy routes https://app.yourdomain → web:3000
+
+volumes:
+  pgdata:
+  redisdata:

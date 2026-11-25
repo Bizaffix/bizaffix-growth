@@ -1,0 +1,633 @@
+// Bizaffix AI Growth Platform — Release 1 schema.
+// Every business table carries organizationId so the platform can become multi-tenant SaaS.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  SALES
+  VIEWER
+}
+
+enum LeadStage {
+  DISCOVERED
+  QUALIFIED
+  OUTREACH
+  INTERESTED
+  MEETING_BOOKED
+  PROPOSAL
+  NEGOTIATION
+  WON
+  LOST
+}
+
+enum LeadPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum AuditStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum ActorType {
+  USER
+  AGENT
+  SYSTEM
+}
+
+enum AgentRunStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+model Organization {
+  id         String         @id @default(cuid())
+  name       String
+  createdAt  DateTime       @default(now())
+  members    Membership[]
+  companies  Company[]
+  contacts   Contact[]
+  leads      Lead[]
+  audits     WebsiteAudit[]
+  activities Activity[]
+  agentRuns  AgentRun[]
+  discoverySearches DiscoverySearch[]
+  googleConnections GoogleConnection[]
+  analyticsSites    AnalyticsSite[]
+  sequences         Sequence[]
+  enrollments       Enrollment[]
+  outreachMessages  OutreachMessage[]
+  suppressions      Suppression[]
+  autopilotRules    AutopilotRule[]
+  notifications     Notification[]
+  monitoredSites    MonitoredSite[]
+  meetings          Meeting[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+  leads        Lead[]       @relation("LeadOwner")
+  sequences    Sequence[]
+  /// Which notification types are pushed to this user's devices: { reply, approval, autopilot, problem }.
+  notificationPrefs Json?
+  notifications     Notification[]
+  pushSubscriptions PushSubscription[]
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  role           Role         @default(SALES)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
+/// A business/prospect. Deduplicated per organization by normalized domain.
+model Company {
+  id             String         @id @default(cuid())
+  organizationId String
+  name           String
+  domain         String?
+  website        String?
+  industry       String?
+  country        String?
+  city           String?
+  phone          String?
+  size           String?
+  description    String?
+  socialLinks    Json?
+  /// Output of the Company Research Agent.
+  researchData   Json?
+  researchedAt   DateTime?
+  /// Google Places fields other than place_id may be cached for at most 30 days (Places ToS).
+  placeRating      Float?
+  placeReviewCount Int?
+  placeDataFetchedAt DateTime?
+  /// Where this company came from: manual, google_maps, audit, import...
+  source         String         @default("manual")
+  /// External reference, e.g. Google place_id (storable indefinitely under Places ToS).
+  sourceRef      String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contacts       Contact[]
+  leads          Lead[]
+  audits         WebsiteAudit[]
+
+  @@unique([organizationId, domain])
+  @@index([organizationId, name])
+}
+
+model Contact {
+  id             String       @id @default(cuid())
+  organizationId String
+  companyId      String
+  name           String
+  title          String?
+  email          String?
+  phone          String?
+  linkedinUrl    String?
+  /// Outreach compliance: has this person opted out of contact?
+  doNotContact   Boolean      @default(false)
+  consentSource  String?
+  /// WhatsApp may only be used after the person opted in (Meta policy).
+  whatsappOptIn   Boolean     @default(false)
+  whatsappOptInAt DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  company        Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  enrollments    Enrollment[]
+  messages       OutreachMessage[]
+}
+
+model Lead {
+  id                String       @id @default(cuid())
+  organizationId    String
+  companyId         String
+  stage             LeadStage    @default(DISCOVERED)
+  priority          LeadPriority @default(MEDIUM)
+  /// 0-100 qualification score from the Lead Qualification Agent or a human.
+  score             Int?
+  dealValue         Decimal?     @db.Decimal(12, 2)
+  currency          String       @default("USD")
+  interestedService String?
+  notes             String?
+  /// Output of the Lead Qualification Agent: { reasons: string[], breakdown: {...} }
+  qualification     Json?
+  qualifiedAt       DateTime?
+  ownerId           String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  company           Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  owner             User?        @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  activities        Activity[]
+  enrollments       Enrollment[]
+  messages          OutreachMessage[]
+  /// Set when Autopilot found this lead; checked once for auto-enrollment.
+  autopilotRuleId    String?
+  autopilotCheckedAt DateTime?
+  autopilotRule      AutopilotRule? @relation(fields: [autopilotRuleId], references: [id], onDelete: SetNull)
+  meetings           Meeting[]
+
+  @@index([organizationId, stage])
+  @@index([autopilotRuleId, autopilotCheckedAt])
+}
+
+/// Timeline entry for a lead: notes, stage changes, audits, emails, calls...
+model Activity {
+  id             String       @id @default(cuid())
+  organizationId String
+  leadId         String?
+  type           String
+  content        String
+  meta           Json?
+  actorType      ActorType    @default(USER)
+  actorId        String?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lead           Lead?        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, leadId, createdAt])
+}
+
+model WebsiteAudit {
+  id                  String       @id @default(cuid())
+  organizationId      String
+  companyId           String?
+  url                 String
+  status              AuditStatus  @default(QUEUED)
+  overallScore        Int?
+  scores              Json?
+  findings            Json?
+  recommendedServices Json?
+  aiSummary           Json?
+  /// Raw collected signals (headers, PageSpeed metrics...) for debugging and re-scoring.
+  rawData             Json?
+  error               String?
+  createdById         String?
+  createdAt           DateTime     @default(now())
+  completedAt         DateTime?
+  organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  company             Company?     @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  /// Set when this audit is a daily check of one of our own websites.
+  monitoredSiteId     String?
+  monitoredSite       MonitoredSite? @relation(fields: [monitoredSiteId], references: [id], onDelete: Cascade)
+  /// Daily check vs the previous check: score change, new/fixed issues, today's to-do.
+  comparison          Json?
+
+  @@index([organizationId, createdAt])
+  @@index([monitoredSiteId, createdAt])
+}
+
+/// Audit log of every AI agent execution — required before agents act autonomously.
+model AgentRun {
+  id             String         @id @default(cuid())
+  organizationId String
+  agent          String
+  status         AgentRunStatus @default(RUNNING)
+  input          Json
+  output         Json?
+  error          String?
+  startedAt      DateTime       @default(now())
+  finishedAt     DateTime?
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, agent, startedAt])
+}
+
+/// A Google Maps (Places) discovery search. Results expire after 30 days (Places caching rules).
+model DiscoverySearch {
+  id             String       @id @default(cuid())
+  organizationId String
+  query          String
+  location       String?
+  /// google_maps | openstreetmap
+  source         String       @default("google_maps")
+  results        Json
+  resultCount    Int          @default(0)
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  expiresAt      DateTime
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+}
+
+/// A Google account connected with OAuth for GA4 + Search Console read access.
+model GoogleConnection {
+  id                    String          @id @default(cuid())
+  organizationId        String
+  email                 String
+  /// AES-256-GCM encrypted refresh token.
+  refreshTokenEncrypted String
+  scopes                String
+  connectedById         String?
+  createdAt             DateTime        @default(now())
+  organization          Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sites                 AnalyticsSite[]
+
+  @@unique([organizationId, email])
+}
+
+/// A website whose visitor analytics we read: GA4 property and/or Search Console site.
+model AnalyticsSite {
+  id             String           @id @default(cuid())
+  organizationId String
+  connectionId   String
+  name           String
+  ga4PropertyId  String?
+  gscSiteUrl     String?
+  createdAt      DateTime         @default(now())
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  connection     GoogleConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+}
+
+/* ======================= Release 2: Outreach ======================= */
+
+enum Channel {
+  EMAIL
+  WHATSAPP
+}
+
+enum SequenceStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum EnrollmentStatus {
+  /// Moving through the steps.
+  ACTIVE
+  /// Paused by a person; resumes from the current step.
+  PAUSED
+  /// The lead replied; the sequence stopped (stop-on-reply).
+  REPLIED
+  /// All steps were sent.
+  COMPLETED
+  /// Stopped by a person, a rejected first message, or a missing address.
+  STOPPED
+  UNSUBSCRIBED
+  BOUNCED
+}
+
+enum MessageDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum MessageStatus {
+  /// First message of a sequence: waits for a person to approve it.
+  PENDING_APPROVAL
+  /// Approved (or an automatic follow-up): waits for the sender, inside sending hours and the daily limit.
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  REJECTED
+  /// Inbound message (reply).
+  RECEIVED
+}
+
+enum ReplyClass {
+  INTERESTED
+  QUESTION
+  NOT_INTERESTED
+  OUT_OF_OFFICE
+  UNSUBSCRIBE
+  WRONG_PERSON
+  BOUNCE
+  OTHER
+}
+
+/// A multi-step outreach campaign: first touch + automatic follow-ups.
+model Sequence {
+  id             String         @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  status         SequenceStatus @default(DRAFT)
+  /// Stop the sequence for a lead as soon as they reply.
+  stopOnReply    Boolean        @default(true)
+  createdById    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy      User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  steps          SequenceStep[]
+  enrollments    Enrollment[]
+  autopilotRules AutopilotRule[]
+
+  @@index([organizationId, status])
+}
+
+/// One step of a sequence. Step 1 is the first touch; later steps are follow-ups.
+model SequenceStep {
+  id         String            @id @default(cuid())
+  sequenceId String
+  /// 0-based position in the sequence.
+  position   Int
+  channel    Channel           @default(EMAIL)
+  /// Days to wait after the previous step was sent (ignored for the first step).
+  delayDays  Int               @default(3)
+  sequence   Sequence          @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  variants   SequenceVariant[]
+  messages   OutreachMessage[]
+
+  @@index([sequenceId, position])
+}
+
+/// A/B variant of a step. Each message picks one variant; stats are kept per variant.
+model SequenceVariant {
+  id             String            @id @default(cuid())
+  stepId         String
+  /// "A", "B", ...
+  label          String
+  /// Email subject template. Empty = the AI writes it (follow-ups reuse "Re: <first subject>").
+  subject        String?
+  /// Body template with {{placeholders}}. Empty = the AI writes the body from aiInstructions.
+  body           String?
+  /// Guidance for the AI writer, e.g. "Lead with their slow mobile speed; offer a free fix list".
+  aiInstructions String?
+  /// WhatsApp: name of a Meta-approved message template, its language, and ordered {{placeholders}} for the template body params.
+  waTemplateName String?
+  waLanguage     String?
+  waParams       Json?
+  weight         Int               @default(1)
+  step           SequenceStep      @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  messages       OutreachMessage[]
+}
+
+/// A lead (one contact) going through a sequence.
+model Enrollment {
+  id             String           @id @default(cuid())
+  organizationId String
+  sequenceId     String
+  leadId         String
+  contactId      String
+  status         EnrollmentStatus @default(ACTIVE)
+  /// Index of the next step to prepare.
+  currentStep    Int              @default(0)
+  /// When the next step is due. Null while a message is being prepared, waiting for approval or queued.
+  nextRunAt      DateTime?
+  stoppedReason  String?
+  enrolledById   String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sequence       Sequence         @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  lead           Lead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  contact        Contact          @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  messages       OutreachMessage[]
+
+  @@unique([sequenceId, contactId])
+  @@index([status, nextRunAt])
+  @@index([organizationId, leadId])
+}
+
+/// Every outbound and inbound outreach message (email or WhatsApp).
+model OutreachMessage {
+  id                   String           @id @default(cuid())
+  organizationId       String
+  /// sequence = a sequence step; reply = our answer to a lead's reply (drafted by the Reply Writer Agent)
+  kind                 String           @default("sequence")
+  /// For kind=reply: the inbound message this answers.
+  replyToId            String?
+  enrollmentId         String?
+  leadId               String?
+  contactId            String?
+  stepId               String?
+  variantId            String?
+  channel              Channel          @default(EMAIL)
+  direction            MessageDirection @default(OUTBOUND)
+  status               MessageStatus
+  /// Recipient (outbound) or sender (inbound): email address or E.164 phone number.
+  address              String
+  subject              String?
+  body                 String
+  /// Email Message-ID or WhatsApp message id (wamid), used to thread and to match replies.
+  externalId           String?          @unique
+  inReplyTo            String?
+  /// llm | template | manual | inbound
+  generatedBy          String?
+  scheduledAt          DateTime?
+  sentAt               DateTime?
+  openedAt             DateTime?
+  openCount            Int              @default(0)
+  /// Outbound: when the lead replied after this message, and how the reply was classified (A/B stats).
+  repliedAt            DateTime?
+  replyClass           ReplyClass?
+  /// Inbound: classification of this reply.
+  classification       ReplyClass?
+  classificationReason String?
+  error                String?
+  approvedById         String?
+  approvedAt           DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  organization         Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  enrollment           Enrollment?      @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
+  lead                 Lead?            @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  contact              Contact?         @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  step                 SequenceStep?    @relation(fields: [stepId], references: [id], onDelete: SetNull)
+  variant              SequenceVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@unique([enrollmentId, stepId])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, leadId, createdAt])
+  @@index([status, scheduledAt])
+}
+
+/// Addresses that must never be contacted again (unsubscribes, hard bounces, manual blocks).
+model Suppression {
+  id             String       @id @default(cuid())
+  organizationId String
+  channel        Channel
+  /// Lower-cased email address or E.164 phone number.
+  address        String
+  reason         String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, channel, address])
+}
+
+/// Progress of the IMAP reply reader (one row per mailbox).
+model MailboxSyncState {
+  mailbox     String   @id
+  uidValidity String
+  lastUid     Int
+  lastSyncAt  DateTime @default(now())
+  lastError   String?
+}
+
+/// Autopilot: a daily search that imports new businesses and, once the agents have scored them,
+/// adds qualified leads (with an email) to an outreach sequence.
+model AutopilotRule {
+  id                 String        @id @default(cuid())
+  organizationId     String
+  name               String
+  enabled            Boolean       @default(true)
+  /// openstreetmap | google_maps
+  source             String        @default("openstreetmap")
+  query              String
+  location           String
+  onlyWithoutWebsite Boolean       @default(false)
+  /// Max new businesses imported per run.
+  maxNewLeads        Int           @default(10)
+  /// Leads scoring at least this are added to the sequence.
+  minScore           Int           @default(60)
+  sequenceId         String?
+  /// Local hour (OUTREACH_TIMEZONE) to run each day.
+  runHour            Int           @default(9)
+  nextRunAt          DateTime?
+  lastRunAt          DateTime?
+  lastResult         Json?
+  createdById        String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  organization       Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sequence           Sequence?     @relation(fields: [sequenceId], references: [id], onDelete: SetNull)
+  leads              Lead[]
+
+  @@index([enabled, nextRunAt])
+}
+
+/// In-app notification (the bell). Also pushed to the user's devices when their preferences allow.
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  /// reply | approval | autopilot | problem | test
+  type           String
+  title          String
+  body           String
+  /// App path to open on click, e.g. /leads/abc
+  url            String?
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+}
+
+/// A browser/device that accepted push notifications (Web Push).
+model PushSubscription {
+  id          String    @id @default(cuid())
+  userId      String
+  endpoint    String    @unique
+  p256dh      String
+  auth        String
+  userAgent   String?
+  createdAt   DateTime  @default(now())
+  lastPushAt  DateTime?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// A website we look after (our own or a client's). The Website Audit Agent checks it every day.
+model MonitoredSite {
+  id             String         @id @default(cuid())
+  organizationId String
+  name           String
+  url            String
+  enabled        Boolean        @default(true)
+  /// Local hour (OUTREACH_TIMEZONE) for the daily check.
+  runHour        Int            @default(7)
+  nextRunAt      DateTime?
+  lastRunAt      DateTime?
+  createdById    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  audits         WebsiteAudit[]
+
+  @@unique([organizationId, url])
+  @@index([enabled, nextRunAt])
+}
+
+/// A meeting booked by a lead on our booking page (or added by hand).
+model Meeting {
+  id             String       @id @default(cuid())
+  organizationId String
+  leadId         String
+  startsAt       DateTime
+  endsAt         DateTime
+  /// BOOKED | CANCELLED
+  status         String       @default("BOOKED")
+  attendeeName   String
+  attendeeEmail  String
+  notes          String?
+  /// booking_page | manual
+  bookedVia      String       @default("booking_page")
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lead           Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, startsAt])
+  @@index([leadId])
+}

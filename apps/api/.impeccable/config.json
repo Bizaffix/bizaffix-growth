@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-11-24T20:57:11.496Z",
+        "reason": "Claude triage: Arial is the web-safe font stack in outbound HTML email bodies (engine.service.ts, booking invites); email clients don't load custom fonts"
+      }
+    ]
+  }
+}

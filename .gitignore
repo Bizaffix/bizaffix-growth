@@ -1,0 +1,13 @@
+node_modules
+dist
+.next
+.turbo
+.env
+.env.local
+*.log
+apps/api/src/generated
+apps/api/storage
+dump.rdb
+*.tsbuildinfo
+.local-services/
+.test-dist/

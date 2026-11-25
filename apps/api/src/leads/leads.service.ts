@@ -1,0 +1,181 @@
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { LEAD_STAGES } from '@bizaffix/shared';
+import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '../generated/prisma/client';
+import { domainOf, normalizeUrl } from '../common/url';
+import { AuthUser } from '../auth/decorators';
+import { CreateLeadInput, ListLeadsInput, UpdateLeadInput } from './leads.schemas';
+
+const leadListInclude = {
+  company: { select: { id: true, name: true, domain: true, website: true, industry: true, country: true, city: true } },
+  owner: { select: { id: true, name: true } },
+} satisfies Prisma.LeadInclude;
+
+@Injectable()
+export class LeadsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async list(orgId: string, q: ListLeadsInput) {
+    const where: Prisma.LeadWhereInput = {
+      organizationId: orgId,
+      ...(q.stage && { stage: q.stage }),
+      ...(q.priority && { priority: q.priority }),
+      ...(q.q && {
+        company: {
+          OR: [
+            { name: { contains: q.q, mode: 'insensitive' } },
+            { domain: { contains: q.q, mode: 'insensitive' } },
+          ],
+        },
+      }),
+    };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.lead.findMany({
+        where,
+        include: leadListInclude,
+        orderBy: { updatedAt: 'desc' },
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      }),
+      this.prisma.lead.count({ where }),
+    ]);
+    return { items, total, page: q.page, pageSize: q.pageSize };
+  }
+
+  async get(orgId: string, id: string) {
+    const lead = await this.prisma.lead.findFirst({
+      where: { id, organizationId: orgId },
+      include: {
+        ...leadListInclude,
+        company: {
+          include: {
+            contacts: { orderBy: { createdAt: 'asc' } },
+            audits: {
+              orderBy: { createdAt: 'desc' },
+              take: 5,
+              select: { id: true, url: true, status: true, overallScore: true, createdAt: true },
+            },
+          },
+        },
+        activities: { orderBy: { createdAt: 'desc' }, take: 100 },
+      },
+    });
+    if (!lead) throw new NotFoundException('Lead not found');
+    return lead;
+  }
+
+  /**
+   * Creates a lead. The company is deduplicated by domain within the organization:
+   * if the company already exists it is reused, and an open lead for it is rejected.
+   */
+  async create(user: AuthUser, input: CreateLeadInput) {
+    const orgId = user.organizationId;
+    const website = input.company.website ? normalizeUrl(input.company.website).origin : undefined;
+    const domain = website ? domainOf(website) : null;
+
+    return this.prisma.$transaction(async (tx) => {
+      let company = domain
+        ? await tx.company.findUnique({ where: { organizationId_domain: { organizationId: orgId, domain } } })
+        : null;
+
+      if (company) {
+        const openLead = await tx.lead.findFirst({
+          where: { companyId: company.id, stage: { notIn: ['WON', 'LOST'] } },
+          select: { id: true },
+        });
+        if (openLead) {
+          throw new ConflictException({ message: 'An open lead already exists for this company', leadId: openLead.id });
+        }
+      } else {
+        const { website: _w, ...rest } = input.company;
+        company = await tx.company.create({
+          data: { ...rest, organizationId: orgId, website, domain, source: input.source },
+        });
+      }
+
+      if (input.contact) {
+        await tx.contact.create({ data: { ...input.contact, organizationId: orgId, companyId: company.id } });
+      }
+
+      const lead = await tx.lead.create({
+        data: {
+          organizationId: orgId,
+          companyId: company.id,
+          priority: input.priority,
+          dealValue: input.dealValue,
+          interestedService: input.interestedService,
+          notes: input.notes,
+          ownerId: user.userId,
+        },
+        include: leadListInclude,
+      });
+
+      await tx.activity.create({
+        data: {
+          organizationId: orgId,
+          leadId: lead.id,
+          type: 'CREATED',
+          content: `Lead created (source: ${input.source})`,
+          actorId: user.userId,
+        },
+      });
+      return lead;
+    });
+  }
+
+  async update(user: AuthUser, id: string, input: UpdateLeadInput) {
+    const existing = await this.prisma.lead.findFirst({ where: { id, organizationId: user.organizationId } });
+    if (!existing) throw new NotFoundException('Lead not found');
+
+    if (input.ownerId) {
+      const member = await this.prisma.membership.findFirst({
+        where: { userId: input.ownerId, organizationId: user.organizationId },
+      });
+      if (!member) throw new NotFoundException('Owner is not a member of this organization');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const lead = await tx.lead.update({ where: { id }, data: input, include: leadListInclude });
+      if (input.stage && input.stage !== existing.stage) {
+        await tx.activity.create({
+          data: {
+            organizationId: user.organizationId,
+            leadId: id,
+            type: 'STAGE_CHANGE',
+            content: `Stage changed from ${existing.stage} to ${input.stage}`,
+            meta: { from: existing.stage, to: input.stage },
+            actorId: user.userId,
+          },
+        });
+      }
+      return lead;
+    });
+  }
+
+  async addNote(user: AuthUser, id: string, content: string) {
+    await this.get(user.organizationId, id);
+    return this.prisma.activity.create({
+      data: { organizationId: user.organizationId, leadId: id, type: 'NOTE', content, actorId: user.userId },
+    });
+  }
+
+  async remove(orgId: string, id: string) {
+    const { count } = await this.prisma.lead.deleteMany({ where: { id, organizationId: orgId } });
+    if (!count) throw new NotFoundException('Lead not found');
+    return { deleted: true };
+  }
+
+  /** Pipeline board: count and total deal value per stage. */
+  async pipeline(orgId: string) {
+    const groups = await this.prisma.lead.groupBy({
+      by: ['stage'],
+      where: { organizationId: orgId },
+      _count: { _all: true },
+      _sum: { dealValue: true },
+    });
+    return LEAD_STAGES.map((stage) => {
+      const g = groups.find((x) => x.stage === stage);
+      return { stage, count: g?._count._all ?? 0, value: Number(g?._sum.dealValue ?? 0) };
+    });
+  }
+}
