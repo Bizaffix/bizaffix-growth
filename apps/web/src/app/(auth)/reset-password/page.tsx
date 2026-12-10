@@ -2,20 +2,29 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useState, type FormEvent } from 'react';
-import { api, setToken } from '@/lib/api';
+import { Suspense, useEffect, useState, type FormEvent } from 'react';
+import { api, ApiError, setToken } from '@/lib/api';
 import { Button, ErrorText, Field, Input } from '@/components/ui';
 import { AuthShell } from '../auth-shell';
 
 function ResetPasswordForm() {
   const router = useRouter();
-  const token = useSearchParams().get('token') ?? '';
+  const searchParams = useSearchParams();
+  // Read the token once and keep it in state, so it can be removed from the address bar.
+  const [token] = useState(() => searchParams.get('token') ?? '');
   const [error, setError] = useState('');
+  const [linkDead, setLinkDead] = useState(false);
+
+  useEffect(() => {
+    // Keep the token out of browser history and anything that sees the URL from here on.
+    if (window.location.search) window.history.replaceState(null, '', window.location.pathname);
+  }, []);
   const [busy, setBusy] = useState(false);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError('');
+    setLinkDead(false);
     const form = new FormData(e.currentTarget);
     const password = String(form.get('password') ?? '');
     if (password !== String(form.get('confirm') ?? '')) {
@@ -36,6 +45,7 @@ function ResetPasswordForm() {
       }
     } catch (err) {
       setError((err as Error).message);
+      setLinkDead(err instanceof ApiError && err.status === 400);
       setBusy(false);
     }
   }
@@ -58,7 +68,7 @@ function ResetPasswordForm() {
         <Input name="confirm" type="password" required minLength={8} maxLength={200} autoComplete="new-password" />
       </Field>
       <ErrorText>{error}</ErrorText>
-      {error.includes('expired') && (
+      {linkDead && (
         <p className="text-sm">
           <Link href="/forgot-password" className="font-medium text-brand-600">Request a new link</Link>
         </p>

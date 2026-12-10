@@ -5,6 +5,13 @@ export const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 /** Ignore repeat requests for the same account inside this window (stops email flooding). */
 export const RESET_REQUEST_COOLDOWN_MS = 60 * 1000;
 
+/** Max reset emails per hour across all accounts (PASSWORD_RESET_HOURLY_LIMIT, default 30). */
+export function resetEmailHourlyLimit(): number {
+  const raw = (process.env.PASSWORD_RESET_HOURLY_LIMIT ?? '').trim();
+  const n = Number(raw);
+  return raw !== '' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : 30;
+}
+
 /** A new random token for the link; only its hash is stored. */
 export function newResetToken(): string {
   return randomBytes(32).toString('base64url');

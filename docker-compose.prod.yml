@@ -32,6 +32,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY}
       WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN}
+      # Coolify's proxy sits in front of the API: one hop (client IP for rate limits)
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      PASSWORD_RESET_HOURLY_LIMIT: ${PASSWORD_RESET_HOURLY_LIMIT:-30}
       LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}

@@ -84,6 +84,10 @@ model User {
   email        String       @unique
   name         String
   passwordHash String
+  /// Bumped when the password changes; login tokens carrying an older value are rejected.
+  tokenVersion Int          @default(0)
+  /// Last "forgot password" email, for the per-account cooldown.
+  passwordResetRequestedAt DateTime?
   createdAt    DateTime     @default(now())
   memberships  Membership[]
   leads        Lead[]       @relation("LeadOwner")
@@ -95,17 +99,17 @@ model User {
   passwordResetTokens PasswordResetToken[]
 }
 
-/// One-time "forgot password" link. Only the SHA-256 of the token is stored.
+/// One-time "forgot password" link, deleted once used. Only the SHA-256 of the token is stored.
 model PasswordResetToken {
   id        String    @id @default(cuid())
   userId    String
   tokenHash String    @unique
   expiresAt DateTime
-  usedAt    DateTime?
   createdAt DateTime  @default(now())
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+  @@index([expiresAt])
 }
 
 model Membership {
