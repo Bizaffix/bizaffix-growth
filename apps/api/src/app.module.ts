@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { BullModule } from '@nestjs/bullmq';
 import IORedis from 'ioredis';
 import { PrismaModule } from './prisma/prisma.module';
+import { MailModule } from './mail/mail.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
@@ -33,6 +34,7 @@ import { BookingModule } from './booking/booking.module';
       }),
     }),
     PrismaModule,
+    MailModule,
     AuthModule,
     LlmModule,
     AgentsModule,

@@ -1,7 +1,8 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpException, HttpStatus, Ip, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { ZodPipe } from '../common/zod-validation.pipe';
 import { AuthService } from './auth.service';
+import { RateLimiter } from './rate-limiter';
 import { AuthUser, CurrentUser, Public } from './decorators';
 
 const RegisterSchema = z.object({
@@ -16,6 +17,9 @@ const ResetPasswordSchema = z.object({ token: z.string().min(20).max(200), passw
 
 @Controller('auth')
 export class AuthController {
+  /** Per client IP: 5 reset requests per 15 minutes. */
+  private readonly forgotByIp = new RateLimiter(5, 15 * 60 * 1000);
+
   constructor(private readonly auth: AuthService) {}
 
   @Public()
@@ -34,8 +38,11 @@ export class AuthController {
   @Public()
   @Post('forgot-password')
   @HttpCode(200)
-  async forgotPassword(@Body(new ZodPipe(ForgotPasswordSchema)) body: z.infer<typeof ForgotPasswordSchema>) {
-    await this.auth.forgotPassword(body.email);
+  forgotPassword(@Body(new ZodPipe(ForgotPasswordSchema)) body: z.infer<typeof ForgotPasswordSchema>, @Ip() ip: string) {
+    if (!this.forgotByIp.take(ip ?? 'unknown')) {
+      throw new HttpException('Too many reset requests. Please try again in a few minutes.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    this.auth.forgotPassword(body.email);
     return { message: 'If an account exists for that email, a reset link is on its way.' };
   }
 

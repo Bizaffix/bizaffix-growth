@@ -6,7 +6,6 @@ import { OutreachPublicController } from './public.controller';
 import { OutreachProcessor } from './outreach.processor';
 import { OutreachEngine } from './engine.service';
 import { InboxService } from './inbox.service';
-import { MailerService } from './mailer.service';
 import { WhatsAppClient } from './whatsapp.client';
 import { WriterService } from './writer.service';
 import { ClassifierService } from './classifier.service';
@@ -16,7 +15,7 @@ import { SequencesService } from './sequences.service';
 @Module({
   imports: [BullModule.registerQueue({ name: OUTREACH_QUEUE })],
   controllers: [OutreachController, OutreachPublicController],
-  providers: [OutreachEngine, OutreachProcessor, InboxService, MailerService, WhatsAppClient, WriterService, ClassifierService, SequencesService],
-  exports: [SequencesService, MailerService],
+  providers: [OutreachEngine, OutreachProcessor, InboxService, WhatsAppClient, WriterService, ClassifierService, SequencesService],
+  exports: [SequencesService],
 })
 export class OutreachModule {}

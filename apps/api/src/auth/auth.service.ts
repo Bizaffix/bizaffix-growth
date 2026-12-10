@@ -3,16 +3,23 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from '../outreach/mailer.service';
-import { hashResetToken, newResetToken, RESET_REQUEST_COOLDOWN_MS, RESET_TOKEN_TTL_MS, resetEmail, resetLink } from './password-reset';
+import { hashResetToken, newResetToken, RESET_REQUEST_COOLDOWN_MS, RESET_TOKEN_TTL_MS, resetEmail, resetLink, resetEmailHourlyLimit } from './password-reset';
+import { RateLimiter } from './rate-limiter';
+import { SessionVersionService } from './session-version.service';
+
+const INVALID_LINK = 'This reset link is invalid or has expired. Please request a new one.';
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  /** Caps reset emails across all accounts so the form can't be used to burn the sending domain. */
+  private readonly resetEmails = new RateLimiter(resetEmailHourlyLimit(), 60 * 60 * 1000);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly mailer: MailerService,
+    private readonly sessions: SessionVersionService,
   ) {}
 
   /** Creates a user, a new organization, and makes the user its ADMIN. */
@@ -34,7 +41,7 @@ export class AuthService {
       include: { memberships: true },
     });
     const m = user.memberships[0];
-    return this.issue(user.id, m.organizationId, m.role);
+    return this.issue(user.id, m.organizationId, m.role, user.tokenVersion);
   }
 
   async login(emailRaw: string, password: string) {
@@ -46,60 +53,80 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
     const m = user.memberships[0];
-    return this.issue(user.id, m.organizationId, m.role);
+    return this.issue(user.id, m.organizationId, m.role, user.tokenVersion);
   }
 
   /**
-   * Emails a one-time reset link if the account exists. Always resolves the same way,
-   * so the response never reveals whether an email is registered.
+   * Starts emailing a one-time reset link if the account exists, and returns at once.
+   * All the work, including the account lookup, happens after the response, so neither the
+   * response nor its timing reveals whether an email is registered.
    */
-  async forgotPassword(emailRaw: string): Promise<void> {
-    const user = await this.prisma.user.findUnique({ where: { email: emailRaw.toLowerCase() } });
+  forgotPassword(emailRaw: string): void {
+    this.sendResetLink(emailRaw.toLowerCase()).catch((e: Error) => this.logger.error(`Password reset request failed: ${e.message}`));
+  }
+
+  private async sendResetLink(email: string) {
+    // Housekeeping: drop links nobody used.
+    await this.prisma.passwordResetToken.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+
+    const user = await this.prisma.user.findUnique({ where: { email }, select: { id: true, name: true, email: true } });
     if (!user) return;
 
-    const recent = await this.prisma.passwordResetToken.findFirst({
-      where: { userId: user.id, createdAt: { gt: new Date(Date.now() - RESET_REQUEST_COOLDOWN_MS) } },
+    // Atomic cooldown: only one of several concurrent requests can move the timestamp forward.
+    const now = new Date();
+    const claimed = await this.prisma.user.updateMany({
+      where: {
+        id: user.id,
+        OR: [{ passwordResetRequestedAt: null }, { passwordResetRequestedAt: { lt: new Date(now.getTime() - RESET_REQUEST_COOLDOWN_MS) } }],
+      },
+      data: { passwordResetRequestedAt: now },
     });
-    if (recent) return;
+    if (claimed.count === 0) return;
+
+    if (!this.resetEmails.take('all')) {
+      this.logger.warn('Hourly password reset email limit reached; request ignored (PASSWORD_RESET_HOURLY_LIMIT)');
+      return;
+    }
 
     const token = newResetToken();
     await this.prisma.$transaction([
       // Only the newest link works.
       this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
       this.prisma.passwordResetToken.create({
-        data: { userId: user.id, tokenHash: hashResetToken(token), expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS) },
+        data: { userId: user.id, tokenHash: hashResetToken(token), expiresAt: new Date(now.getTime() + RESET_TOKEN_TTL_MS) },
       }),
     ]);
 
     const mail = resetEmail(user.name, resetLink(token));
-    // Not awaited: a slow SMTP server would otherwise reveal that the account exists.
-    this.mailer
-      .send({ to: user.email, ...mail, messageId: this.mailer.newMessageId() })
-      .catch((e: Error) => this.logger.error(`Password reset email to user ${user.id} failed: ${e.message}`));
+    try {
+      await this.mailer.send({ to: user.email, ...mail, messageId: this.mailer.newMessageId() });
+    } catch (e) {
+      this.logger.error(`Password reset email to user ${user.id} failed: ${(e as Error).message}`);
+    }
   }
 
+  /** Sets a new password from a reset link, signs out every other session, and signs this one in. */
   async resetPassword(token: string, password: string) {
-    const record = await this.prisma.passwordResetToken.findUnique({
-      where: { tokenHash: hashResetToken(token) },
-      include: { user: { include: { memberships: { orderBy: { id: 'asc' } } } } },
-    });
-    if (!record || record.usedAt || record.expiresAt < new Date()) {
-      throw new BadRequestException('This reset link is invalid or has expired. Please request a new one.');
-    }
-    const passwordHash = await bcrypt.hash(password, 12);
-    await this.prisma.$transaction(async (tx) => {
-      // Claiming the token (guarded by usedAt: null) first makes it single-use even if two requests race.
-      const claimed = await tx.passwordResetToken.updateMany({ where: { id: record.id, usedAt: null }, data: { usedAt: new Date() } });
-      if (claimed.count === 0) {
-        throw new BadRequestException('This reset link is invalid or has expired. Please request a new one.');
-      }
-      await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
-      await tx.passwordResetToken.deleteMany({ where: { userId: record.userId, id: { not: record.id } } });
-    });
+    const record = await this.prisma.passwordResetToken.findUnique({ where: { tokenHash: hashResetToken(token) } });
+    if (!record || record.expiresAt < new Date()) throw new BadRequestException(INVALID_LINK);
 
-    const m = record.user.memberships[0];
+    const passwordHash = await bcrypt.hash(password, 12);
+    const user = await this.prisma.$transaction(async (tx) => {
+      // Deleting the token is the claim: if two requests race, only one deletes it.
+      const claimed = await tx.passwordResetToken.deleteMany({ where: { id: record.id, expiresAt: { gte: new Date() } } });
+      if (claimed.count === 0) throw new BadRequestException(INVALID_LINK);
+      await tx.passwordResetToken.deleteMany({ where: { userId: record.userId } });
+      return tx.user.update({
+        where: { id: record.userId },
+        data: { passwordHash, tokenVersion: { increment: 1 } },
+        include: { memberships: { orderBy: { id: 'asc' } } },
+      });
+    });
+    this.sessions.forget(user.id);
+
+    const m = user.memberships[0];
     if (!m) return { accessToken: null };
-    return this.issue(record.userId, m.organizationId, m.role);
+    return this.issue(user.id, m.organizationId, m.role, user.tokenVersion);
   }
 
   async me(userId: string, organizationId: string) {
@@ -119,8 +146,8 @@ export class AuthService {
     return { id: user.id, name: user.name, email: user.email, role: m?.role, organization: m?.organization };
   }
 
-  private async issue(userId: string, organizationId: string, role: string) {
-    const accessToken = await this.jwt.signAsync({ sub: userId, org: organizationId, role });
+  private async issue(userId: string, organizationId: string, role: string, tokenVersion: number) {
+    const accessToken = await this.jwt.signAsync({ sub: userId, org: organizationId, role, ver: tokenVersion });
     return { accessToken };
   }
 }

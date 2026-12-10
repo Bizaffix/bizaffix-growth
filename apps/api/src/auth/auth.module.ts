@@ -2,7 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
-import { MailerService } from '../outreach/mailer.service';
+import { SessionVersionService } from './session-version.service';
 
 @Global()
 @Module({
@@ -16,7 +16,7 @@ import { MailerService } from '../outreach/mailer.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, MailerService],
-  exports: [JwtModule],
+  providers: [AuthService, SessionVersionService],
+  exports: [JwtModule, SessionVersionService],
 })
 export class AuthModule {}

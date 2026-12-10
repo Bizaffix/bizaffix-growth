@@ -2,12 +2,14 @@ import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { AuthUser, IS_PUBLIC } from './decorators';
+import { SessionVersionService } from './session-version.service';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly jwt: JwtService,
+    private readonly sessions: SessionVersionService,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -19,12 +21,15 @@ export class JwtAuthGuard implements CanActivate {
     const token = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
     if (!token) throw new UnauthorizedException();
 
+    let payload: { sub: string; org: string; role: AuthUser['role']; ver?: number };
     try {
-      const payload = await this.jwt.verifyAsync<{ sub: string; org: string; role: AuthUser['role'] }>(token);
-      req.user = { userId: payload.sub, organizationId: payload.org, role: payload.role } satisfies AuthUser;
-      return true;
+      payload = await this.jwt.verifyAsync(token);
     } catch {
       throw new UnauthorizedException();
     }
+    // Tokens issued before tokenVersion existed carry no "ver": treat them as version 0.
+    if ((await this.sessions.current(payload.sub)) !== (payload.ver ?? 0)) throw new UnauthorizedException();
+    req.user = { userId: payload.sub, organizationId: payload.org, role: payload.role } satisfies AuthUser;
+    return true;
   }
 }
