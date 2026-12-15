@@ -58,11 +58,12 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
 export const fetcher = <T,>(path: string) => api<T>(path);
 
 /** Downloads a file from the API (with the auth header) and saves it in the browser. */
-export async function apiDownload(path: string, fallbackName: string): Promise<Response> {
+export async function apiDownload(path: string, fallbackName: string, json?: unknown): Promise<Response> {
   const headers = new Headers();
   const token = getToken();
   if (token) headers.set('authorization', `Bearer ${token}`);
-  const res = await fetch(`${API_URL}${path}`, { headers });
+  if (json !== undefined) headers.set('content-type', 'application/json');
+  const res = await fetch(`${API_URL}${path}`, json === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(json) });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
     const msg = (data as { message?: unknown })?.message;

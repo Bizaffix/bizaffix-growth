@@ -91,7 +91,11 @@ export default function ProvidersPage() {
   const [zip, setZip] = useState('');
 
   const qs = useMemo(() => query(filters).toString(), [filters]);
-  useEffect(() => setPage(1), [qs]);
+  // New filters start a new selection, so actions never touch rows the user can no longer see.
+  useEffect(() => {
+    setPage(1);
+    setSelected(new Set());
+  }, [qs]);
 
   const { data: status, mutate: refreshStatus } = useSWR<Status>('/npi/status', fetcher, { refreshInterval: 60_000 });
   const { data: groups } = useSWR<SpecialtyGroup[]>('/npi/taxonomies', fetcher, { revalidateOnFocus: false });
@@ -130,9 +134,10 @@ export default function ProvidersPage() {
     setBusy('export');
     setError('');
     try {
-      const p = query(filters);
-      if (onlySelected) p.set('npis', [...selected].join(','));
-      const res = await apiDownload(`/npi/providers/export?${p}`, 'npi-providers.csv');
+      // A selection goes in a POST body: thousands of NPIs do not fit in a URL.
+      const res = onlySelected
+        ? await apiDownload('/npi/providers/export', 'npi-providers.csv', { npis: [...selected] })
+        : await apiDownload(`/npi/providers/export?${query(filters)}`, 'npi-providers.csv');
       if (res.headers.get('x-export-truncated') === 'true') setMessage(`Exported the newest ${res.headers.get('x-export-count')} providers (the export limit). Narrow the filters to export the rest.`);
     } catch (e) {
       setError((e as Error).message);
@@ -160,7 +165,7 @@ export default function ProvidersPage() {
       });
       setMessage(
         `NPI Registry: ${r.found} providers found, ${r.added} new to this list.` +
-          (r.capped ? ' The registry returns at most 1,200 per search, so some were left out. Add a city or ZIP code to get the rest.' : '') +
+          (r.capped ? ' The registry returns at most 1,200 per search, so some may have been left out. Add a city or ZIP code to be sure you have them all.' : '') +
           ' Showing all registration dates.',
       );
       setFilters((f) => ({ ...f, registeredWithinDays: '' }));
@@ -247,8 +252,9 @@ export default function ProvidersPage() {
           <div className="mr-auto max-w-xl text-sm text-slate-600">
             <p className="font-medium text-slate-800">Looking for older providers?</p>
             <p className="text-xs text-slate-500">
-              The weekly feed covers the last 6 months. Search the live NPI Registry with the specialty, state, city, type and name above
-              (state alone is not enough), optionally narrowed by ZIP code.
+              The weekly feed collects new registrations week by week, starting from the first import after setup. For anything
+              older, search the live NPI Registry with the specialty, state, city, type and name above (state alone is not enough),
+              optionally narrowed by ZIP code.
             </p>
           </div>
           <Field label="ZIP (optional)"><Input value={zip} onChange={(e) => setZip(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="941" className="w-28" inputMode="numeric" /></Field>

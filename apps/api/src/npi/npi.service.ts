@@ -152,9 +152,12 @@ export class NpiService {
   }
 
   /** CSV of the selected NPIs, or of everything matching the filters (newest first, capped). */
-  async exportCsv(orgId: string, f: ProviderFilter & { npis?: string[] }) {
-    const where = f.npis?.length ? { npi: { in: f.npis } } : await this.where(orgId, f);
-    const rows = await this.prisma.npiProvider.findMany({ where, orderBy: [{ enumeratedAt: 'desc' }, { npi: 'asc' }], take: EXPORT_LIMIT });
+  async exportCsv(orgId: string, f: Partial<ProviderFilter> & { npis?: string[] }) {
+    const where = f.npis ? { npi: { in: f.npis } } : await this.where(orgId, f as ProviderFilter);
+    // One extra row tells "exactly the limit" apart from "more than the limit".
+    const found = await this.prisma.npiProvider.findMany({ where, orderBy: [{ enumeratedAt: 'desc' }, { npi: 'asc' }], take: EXPORT_LIMIT + 1 });
+    const truncated = found.length > EXPORT_LIMIT;
+    const rows = found.slice(0, EXPORT_LIMIT);
     const crm = await this.crmLeads(orgId, rows.map((r) => r.npi));
     const header = [
       'NPI', 'Type', 'Name', 'Organization', 'First name', 'Last name', 'Credential',
@@ -194,7 +197,7 @@ export class NpiService {
       crm.get(r.npi) ? `/leads/${crm.get(r.npi)}` : '',
       registryUrl(r.npi),
     ]);
-    return { csv: toCsv(header, data), count: rows.length, truncated: rows.length === EXPORT_LIMIT };
+    return { csv: toCsv(header, data), count: rows.length, truncated };
   }
 
   /** Live NPI Registry search; results are saved so they can be listed, mapped, exported and imported. */
@@ -232,7 +235,9 @@ export class NpiService {
   async import(user: AuthUser, npis: string[]) {
     const providers = await this.prisma.npiProvider.findMany({ where: { npi: { in: npis } } });
     if (!providers.length) throw new BadRequestException('None of those providers were found');
-    const results: { npi: string; leadId?: string; error?: string }[] = [];
+    const results: { npi: string; leadId?: string; error?: string }[] = npis
+      .filter((n) => !providers.some((p) => p.npi === n))
+      .map((npi) => ({ npi, error: 'Provider not found' }));
 
     for (const p of providers) {
       try {

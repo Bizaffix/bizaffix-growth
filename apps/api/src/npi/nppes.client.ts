@@ -47,8 +47,18 @@ export function registryParams(q: RegistryQuery, skip = 0): URLSearchParams | nu
 export class NppesClient {
   private readonly logger = new Logger(NppesClient.name);
 
-  /** Fetches every page (up to 1,200 providers). `capped` means more exist than the API will return. */
+  /**
+   * Fetches every page (up to 1,200 providers). `capped` means the last allowed page was full, so more
+   * may exist: the API refuses to skip past 1,000, so exactly 1,200 and "more" look the same.
+   */
   async search(q: RegistryQuery): Promise<{ providers: ProviderData[]; capped: boolean }> {
+    // A name with no type: search organization names and individuals' last names, then merge.
+    if (q.name && !q.entityType) {
+      const [orgs, people] = await Promise.all([this.search({ ...q, entityType: 2 }), this.search({ ...q, entityType: 1 })]);
+      const seen = new Set<string>();
+      const providers = [...orgs.providers, ...people.providers].filter((p) => !seen.has(p.npi) && seen.add(p.npi));
+      return { providers, capped: orgs.capped || people.capped };
+    }
     if (!registryParams(q)) throw new BadRequestException('Pick a specialty, city, ZIP code or name. The NPI Registry does not allow a search by state alone.');
     const providers: ProviderData[] = [];
     for (let skip = 0; skip <= MAX_SKIP; skip += PAGE) {

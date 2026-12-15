@@ -81,8 +81,9 @@ export class NppesFeedService implements OnModuleInit, OnModuleDestroy {
     const files = weeklyFileNames(await res.text());
     if (!files.length) throw new Error('no weekly file linked on the downloads page');
     const done = await this.prisma.npiFeedRun.findMany({ where: { fileName: { in: files }, status: 'done' }, select: { fileName: true } });
+    // A file that keeps failing must not hold back the newer ones: log it and move on.
     for (const f of files.filter((f) => !done.some((d) => d.fileName === f))) {
-      await this.importFile(f);
+      await this.importFile(f).catch((e) => this.logger.error(`NPPES import of ${f} failed: ${(e as Error).message}`));
     }
   }
 

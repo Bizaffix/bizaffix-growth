@@ -31,8 +31,8 @@ export const ExportSchema = ProviderFilterSchema.extend({
   npis: z
     .string()
     .optional()
-    .transform((v) => (v ? v.split(',').map((s) => s.trim()).filter((s) => /^\d{10}$/.test(s)) : undefined))
-    .pipe(z.array(z.string()).max(5000).optional()),
+    .transform((v) => (v === undefined ? undefined : v.split(',').map((s) => s.trim()).filter(Boolean)))
+    .pipe(z.array(z.string().regex(/^\d{10}$/, 'NPIs are 10 digits')).min(1).max(5000).optional()),
 });
 
 export const RegistrySearchSchema = z.object({
@@ -45,3 +45,5 @@ export const RegistrySearchSchema = z.object({
 });
 
 export const ImportProvidersSchema = z.object({ npis: z.array(z.string().regex(/^\d{10}$/)).min(1).max(100) });
+
+export const ExportSelectedSchema = z.object({ npis: z.array(z.string().regex(/^\d{10}$/)).min(1).max(10_000) });

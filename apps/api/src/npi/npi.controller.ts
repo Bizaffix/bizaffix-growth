@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { ZodPipe } from '../common/zod-validation.pipe';
 import { NpiService } from './npi.service';
-import { ExportSchema, ImportProvidersSchema, ListProvidersSchema, ProviderFilterSchema, RegistrySearchSchema } from './npi.schemas';
+import { ExportSchema, ExportSelectedSchema, ImportProvidersSchema, ListProvidersSchema, ProviderFilterSchema, RegistrySearchSchema } from './npi.schemas';
 
 /** US healthcare providers from the NPI Registry (NPPES). */
 @Controller('npi')
@@ -33,7 +33,16 @@ export class NpiController {
 
   @Get('providers/export')
   async export(@CurrentUser() user: AuthUser, @Query(new ZodPipe(ExportSchema)) q: z.infer<typeof ExportSchema>, @Res() res: Response) {
-    const { csv, count, truncated } = await this.npi.exportCsv(user.organizationId, q);
+    return this.sendCsv(res, await this.npi.exportCsv(user.organizationId, q));
+  }
+
+  /** Export of a selection: NPIs go in the body, since thousands of them do not fit in a URL. */
+  @Post('providers/export')
+  async exportSelected(@CurrentUser() user: AuthUser, @Body(new ZodPipe(ExportSelectedSchema)) body: z.infer<typeof ExportSelectedSchema>, @Res() res: Response) {
+    return this.sendCsv(res, await this.npi.exportCsv(user.organizationId, { npis: body.npis }));
+  }
+
+  private sendCsv(res: Response, { csv, count, truncated }: { csv: string; count: number; truncated: boolean }) {
     res
       .status(200)
       .set({

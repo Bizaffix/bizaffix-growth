@@ -43,14 +43,21 @@ export function parseCensusCsv(text: string): Map<string, { lat: number; lng: nu
 export class GeocoderService {
   private readonly logger = new Logger(GeocoderService.name);
   private running = false;
+  /** A kick arrived while a run was finishing; run again so new rows are not left waiting. */
+  private again = false;
   private retry: NodeJS.Timeout | null = null;
 
   constructor(private readonly prisma: PrismaService) {}
 
   /** Starts geocoding pending providers unless a run is already going. Never throws. */
   kick() {
-    if (this.running || process.env.NPI_GEOCODING === 'false') return;
+    if (process.env.NPI_GEOCODING === 'false') return;
+    if (this.running) {
+      this.again = true;
+      return;
+    }
     this.running = true;
+    this.again = false;
     void this.drain()
       .catch((e) => {
         this.logger.warn(`Geocoding paused: ${(e as Error).message}. Retrying in 15 minutes.`);
@@ -59,7 +66,10 @@ export class GeocoderService {
           this.kick();
         }, RETRY_MS).unref();
       })
-      .finally(() => (this.running = false));
+      .finally(() => {
+        this.running = false;
+        if (this.again && !this.retry) this.kick();
+      });
   }
 
   private async drain() {
@@ -84,11 +94,20 @@ export class GeocoderService {
         await this.prisma.$transaction(
           hits.slice(i, i + 200).map((p) => {
             const c = result.get(p.npi)!;
-            return this.prisma.npiProvider.update({ where: { npi: p.npi }, data: { latitude: c.lat, longitude: c.lng, geocodeStatus: 'matched' } });
+            // Only if the address is still the one we sent; a newer address waits for its own lookup.
+            return this.prisma.npiProvider.updateMany({
+              where: { npi: p.npi, geocodeStatus: null, address1: p.address1, postalCode: p.postalCode },
+              data: { latitude: c.lat, longitude: c.lng, geocodeStatus: 'matched' },
+            });
           }),
         );
       }
-      if (misses.length) await this.prisma.npiProvider.updateMany({ where: { npi: { in: misses } }, data: { geocodeStatus: 'no_match' } });
+      for (const p of usable.filter((p) => misses.includes(p.npi))) {
+        await this.prisma.npiProvider.updateMany({
+          where: { npi: p.npi, geocodeStatus: null, address1: p.address1, postalCode: p.postalCode },
+          data: { geocodeStatus: 'no_match' },
+        });
+      }
       this.logger.log(`Geocoded ${hits.length}/${usable.length} provider addresses`);
     }
   }
