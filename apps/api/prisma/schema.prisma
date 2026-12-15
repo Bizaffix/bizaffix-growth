@@ -157,6 +157,7 @@ model Company {
 
   @@unique([organizationId, domain])
   @@index([organizationId, name])
+  @@index([organizationId, sourceRef])
 }
 
 model Contact {
@@ -648,4 +649,69 @@ model Meeting {
 
   @@index([organizationId, startsAt])
   @@index([leadId])
+}
+
+/// A US healthcare provider from the NPI Registry (NPPES). Public CMS data, shared by all organizations.
+model NpiProvider {
+  /// 10-digit National Provider Identifier.
+  npi              String    @id
+  /// 1 = individual (NPI-1), 2 = organization (NPI-2)
+  entityType       Int
+  /// Display name: organization name, or "First Last, Credential" for individuals.
+  name             String
+  organizationName String?
+  firstName        String?
+  lastName         String?
+  credential       String?
+  /// Primary taxonomy (NUCC code), its "Classification, Specialization" label and NUCC grouping.
+  taxonomyCode     String?
+  taxonomyLabel    String?
+  taxonomyGroup    String?
+  /// Every taxonomy: [{ code, label, primary, license, state }]
+  taxonomies       Json?
+  /// Primary practice location.
+  address1         String?
+  address2         String?
+  city             String?
+  /// Two-letter state or territory code.
+  state            String?
+  postalCode       String?
+  phone            String?
+  fax              String?
+  /// Secondary practice locations: [{ address1, address2, city, state, postalCode, phone }]
+  otherLocations   Json?
+  /// Authorized official (organizations).
+  officialName     String?
+  officialTitle    String?
+  officialPhone    String?
+  enumeratedAt     DateTime  @db.Date
+  lastUpdatedAt    DateTime? @db.Date
+  deactivatedAt    DateTime? @db.Date
+  latitude         Float?
+  longitude        Float?
+  /// null = not geocoded yet; matched | no_match | skipped
+  geocodeStatus    String?
+  /// nppes_weekly (weekly CMS file) | nppes_api (live registry search)
+  source           String
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([enumeratedAt])
+  @@index([state, enumeratedAt])
+  @@index([taxonomyCode, enumeratedAt])
+  @@index([geocodeStatus])
+}
+
+/// One import of a weekly NPPES file. fileName is unique, so each file is imported once.
+model NpiFeedRun {
+  id           String    @id @default(cuid())
+  fileName     String    @unique
+  /// running | done | failed
+  status       String
+  rowsRead     Int       @default(0)
+  newProviders Int       @default(0)
+  updated      Int       @default(0)
+  error        String?
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
 }
