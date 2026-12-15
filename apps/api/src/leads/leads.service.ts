@@ -68,15 +68,22 @@ export class LeadsService {
    * Creates a lead. The company is deduplicated by domain within the organization:
    * if the company already exists it is reused, and an open lead for it is rejected.
    */
-  async create(user: AuthUser, input: CreateLeadInput) {
+  /**
+   * `sourceRef` (e.g. "npi:1234567890") also deduplicates companies that have no website:
+   * the company with that reference is reused, and concurrent creates for it are serialized.
+   */
+  async create(user: AuthUser, input: CreateLeadInput, opts: { sourceRef?: string } = {}) {
     const orgId = user.organizationId;
     const website = input.company.website ? normalizeUrl(input.company.website).origin : undefined;
     const domain = website ? domainOf(website) : null;
+    const { sourceRef } = opts;
 
     return this.prisma.$transaction(async (tx) => {
+      if (sourceRef) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${orgId}), hashtext(${sourceRef}))`;
       let company = domain
         ? await tx.company.findUnique({ where: { organizationId_domain: { organizationId: orgId, domain } } })
         : null;
+      if (!company && sourceRef) company = await tx.company.findFirst({ where: { organizationId: orgId, sourceRef } });
 
       if (company) {
         const openLead = await tx.lead.findFirst({
@@ -89,7 +96,7 @@ export class LeadsService {
       } else {
         const { website: _w, ...rest } = input.company;
         company = await tx.company.create({
-          data: { ...rest, organizationId: orgId, website, domain, source: input.source },
+          data: { ...rest, organizationId: orgId, website, domain, source: input.source, sourceRef },
         });
       }
 

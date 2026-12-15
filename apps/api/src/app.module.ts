@@ -22,6 +22,7 @@ import { OutreachModule } from './outreach/outreach.module';
 import { AutopilotModule } from './autopilot/autopilot.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { SitesModule } from './sites/sites.module';
+import { NpiModule } from './npi/npi.module';
 import { BookingModule } from './booking/booking.module';
 
 @Module({
@@ -50,6 +51,7 @@ import { BookingModule } from './booking/booking.module';
     AutopilotModule,
     SitesModule,
     BookingModule,
+    NpiModule,
   ],
   controllers: [HealthController],
   providers: [
