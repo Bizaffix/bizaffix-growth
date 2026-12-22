@@ -5,7 +5,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
 import { Download } from 'lucide-react';
-import { ApiError, download, fetcher } from '@/lib/api';
+import { ApiError, apiDownload, fetcher } from '@/lib/api';
 import { Badge, Button, Card, EmptyState, ErrorText, Input, PageHeader, Select, Spinner } from '@/components/ui';
 import { BarList, DailyLineChart } from '@/components/charts';
 import {
@@ -133,7 +133,7 @@ export default function SiteAnalyticsPage() {
 
   const exportCsv = (dataset: string) => () => {
     setExportError('');
-    download(`/tracking/export.csv?${query}&dataset=${dataset}`, `website-${dataset}-${filters.from}-to-${filters.to}.csv`).catch((e: Error) => setExportError(e.message));
+    apiDownload(`/tracking/export.csv?${query}&dataset=${dataset}`, `website-${dataset}-${filters.from}-to-${filters.to}.csv`).catch((e: Error) => setExportError(e.message));
   };
 
   if (error instanceof ApiError && error.status === 403) {

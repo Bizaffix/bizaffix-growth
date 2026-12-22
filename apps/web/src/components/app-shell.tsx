@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
-import { Activity, BarChart3, Bot, Gauge, Globe, LayoutDashboard, LogOut, MapPin, Plug, Rocket, Send, Phone, Settings, Users, Sparkles } from 'lucide-react';
+import { Activity, BarChart3, Bot, Gauge, Globe, LayoutDashboard, LogOut, MapPin, Plug, Rocket, Send, Phone, Settings, Users, Sparkles, Stethoscope } from 'lucide-react';
 import { fetcher, getToken, setToken } from '@/lib/api';
 import type { Me } from '@/lib/types';
 import { Spinner } from './ui';
@@ -18,6 +18,7 @@ const NAV = [
   { href: '/analytics', label: 'Visitor Analytics', icon: BarChart3 },
   { href: '/site-analytics', label: 'Site Analytics', icon: Activity, adminOnly: true },
   { href: '/discovery', label: 'Lead Generation', icon: MapPin },
+  { href: '/providers', label: 'US Healthcare (NPI)', icon: Stethoscope },
   { href: '/leads', label: 'CRM & Pipeline', icon: Users },
   { href: '/autopilot', label: 'Autopilot', icon: Rocket },
   { href: '/outreach', label: 'Outreach', icon: Send },

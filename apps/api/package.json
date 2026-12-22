@@ -25,6 +25,7 @@
     "bcryptjs": "^3.0.3",
     "bullmq": "^6.7.8",
     "cheerio": "^1.2.0",
+    "csv-parse": "^6.2.1",
     "dotenv": "^18.0.10",
     "imapflow": "^2.12.2",
     "ioredis": "^6.0.0",
@@ -36,6 +37,7 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "web-push": "^4.0.0",
+    "yauzl": "^3.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -46,6 +48,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/web-push": "^3.6.4",
+    "@types/yauzl": "^3.4.0",
     "typescript": "~5.9.3"
   }
 }

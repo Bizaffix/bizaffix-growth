@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { BullModule } from '@nestjs/bullmq';
 import IORedis from 'ioredis';
 import { PrismaModule } from './prisma/prisma.module';
+import { MailModule } from './mail/mail.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
@@ -21,6 +22,7 @@ import { OutreachModule } from './outreach/outreach.module';
 import { AutopilotModule } from './autopilot/autopilot.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { SitesModule } from './sites/sites.module';
+import { NpiModule } from './npi/npi.module';
 import { BookingModule } from './booking/booking.module';
 import { PublicApiModule, WebhooksModule } from './webhooks/webhooks.module';
 import { MetaLeadsModule } from './meta-leads/meta-leads.module';
@@ -36,6 +38,7 @@ import { TrackingModule } from './tracking/tracking.module';
       }),
     }),
     PrismaModule,
+    MailModule,
     AuthModule,
     LlmModule,
     AgentsModule,
@@ -55,6 +58,7 @@ import { TrackingModule } from './tracking/tracking.module';
     MetaLeadsModule,
     TrackingModule,
     PublicApiModule,
+    NpiModule,
   ],
   controllers: [HealthController],
   providers: [
