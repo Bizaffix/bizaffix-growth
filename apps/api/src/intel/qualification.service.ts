@@ -30,6 +30,7 @@ export class QualificationService {
         industry: c.industry,
         country: c.country,
         hasWebsite: !!c.website,
+        websiteUnknown: !c.website && !!c.sourceRef?.startsWith('osm:'),
         auditScore: c.audits[0]?.overallScore ?? null,
         hasBusinessEmail: contacts.some((x) => x.email) || !!research?.emails?.length,
         hasPhone: !!c.phone || contacts.some((x) => x.phone),

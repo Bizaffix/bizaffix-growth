@@ -22,6 +22,9 @@ import { AutopilotModule } from './autopilot/autopilot.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { SitesModule } from './sites/sites.module';
 import { BookingModule } from './booking/booking.module';
+import { PublicApiModule, WebhooksModule } from './webhooks/webhooks.module';
+import { MetaLeadsModule } from './meta-leads/meta-leads.module';
+import { TrackingModule } from './tracking/tracking.module';
 
 @Module({
   imports: [
@@ -37,6 +40,7 @@ import { BookingModule } from './booking/booking.module';
     LlmModule,
     AgentsModule,
     NotificationsModule,
+    WebhooksModule,
     LeadsModule,
     AuditModule,
     DashboardModule,
@@ -48,6 +52,9 @@ import { BookingModule } from './booking/booking.module';
     AutopilotModule,
     SitesModule,
     BookingModule,
+    MetaLeadsModule,
+    TrackingModule,
+    PublicApiModule,
   ],
   controllers: [HealthController],
   providers: [

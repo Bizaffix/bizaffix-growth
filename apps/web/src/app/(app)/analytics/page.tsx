@@ -19,7 +19,7 @@ interface Report {
     realtimeActiveUsers: number | null;
     daily: { date: string; users: number; sessions: number }[];
     channels: Item[]; countries: Item[]; cities: Item[]; devices: Item[]; browsers: Item[]; operatingSystems: Item[];
-    landingPages: Item[]; topPages: Item[]; newVsReturning: Item[];
+    landingPages: Item[]; topPages: Item[]; newVsReturning: Item[]; actions: Item[];
   };
   searchConsole: null | {
     totals: { clicks: number; impressions: number; ctr: number; position: number };
@@ -31,6 +31,15 @@ interface Report {
 }
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+/** Plain names for the events bizaffix.com sends (src/lib/analytics.ts in the website). */
+const ACTION_LABELS: Record<string, string> = {
+  generate_lead: 'Compass leads',
+  contact_form_submit: 'Contact form messages',
+  job_application_submit: 'Job applications',
+  book_call_click: 'Book a call clicks',
+  contact_cta_click: 'Homepage contact button clicks',
+  contact_click: 'Email or phone clicks',
+};
 const dur = (s: number) => `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
 
 function AnalyticsView() {
@@ -142,6 +151,12 @@ function AnalyticsView() {
                 <h2 className="mb-2 font-medium">Visitors per day</h2>
                 <DailyLineChart data={g.daily.map((d) => ({ date: d.date, value: d.users, extra: d.sessions }))} label="Visitors" extra="Sessions" />
               </Card>
+              {g.actions.length > 0 && (
+                <Card className="mt-6 p-5">
+                  <h2 className="mb-4 font-medium">Leads and actions <span className="text-xs font-normal text-slate-500">(times)</span></h2>
+                  <BarList items={g.actions.map((a) => ({ name: ACTION_LABELS[a.name] ?? a.name, value: a.value }))} />
+                </Card>
+              )}
               <div className="mt-6 grid gap-6 lg:grid-cols-3">
                 <Card className="p-5"><h2 className="mb-4 font-medium">Traffic sources</h2><BarList items={g.channels} /></Card>
                 <Card className="p-5"><h2 className="mb-4 font-medium">Countries</h2><BarList items={g.countries} /></Card>

@@ -8,8 +8,10 @@ import {
   BizaffixServiceKey,
   RecommendedService,
   Severity,
+  TechItem,
 } from '@bizaffix/shared';
 import { CollectedData } from './collector';
+import { compareVersions, detectStack } from './stack';
 
 /**
  * Turns collected site data into findings and 0-100 scores per category.
@@ -36,6 +38,8 @@ export interface AnalysisResult {
   findings: AuditFinding[];
   recommendedServices: RecommendedService[];
   facts: Record<string, unknown>;
+  /** Technology the site is built with ("Built with" in the report). */
+  techStack: TechItem[];
 }
 
 export function analyze(data: CollectedData): AnalysisResult {
@@ -159,7 +163,21 @@ export function analyze(data: CollectedData): AnalysisResult {
   if (copyright && Number(copyright[1]) < year - 1) {
     add('content', 'info', 'Outdated copyright year', `Footer shows ${copyright[1]}.`, 'Update the footer — an old year makes the site look unmaintained.');
   }
-  const hasChat = /intercom|drift|tawk|crisp|hubspot.*conversations|livechat|zendesk|tidio/i.test(data.html);
+  /* ---------- Tech stack ---------- */
+  const techStack = detectStack(data.html, headers);
+  const tech = (name: string) => techStack.find((t) => t.name === name);
+  const hasChat = /intercom|drift|tawk|crisp|hubspot.*conversations|livechat|zendesk|tidio/i.test(data.html) || techStack.some((t) => t.category === 'Live chat' && t.name !== 'WhatsApp chat button');
+  const jq = tech('jQuery');
+  if (jq?.version && compareVersions(jq.version, '3.5.0') < 0) {
+    add('security', 'warning', `Outdated jQuery ${jq.version}`, 'jQuery versions before 3.5.0 have known cross-site scripting (XSS) vulnerabilities.', 'Update jQuery to the latest 3.x release (or update the theme/plugins that load it).');
+  }
+  const exposed = techStack.find((t) => t.version && t.evidence === 'generator tag' && t.category === 'CMS');
+  if (exposed) {
+    add('security', 'info', `${exposed.name} version is publicly visible`, `The page announces ${exposed.name} ${exposed.version} in its generator tag, which helps attackers target known bugs.`, `Hide the generator tag and keep ${exposed.name} and its plugins up to date.`);
+  }
+  if (!techStack.some((t) => t.category === 'Analytics' || t.category === 'Tag manager')) {
+    add('technical', 'info', 'No visitor analytics found', 'No Google Analytics, Tag Manager or similar tool was detected, so visits and leads are not being measured.', 'Install Google Analytics 4 (or Tag Manager) to track visitors and conversions.');
+  }
 
   /* ---------- Performance (PageSpeed when available, else heuristics) ---------- */
   const ps = data.pageSpeed;
@@ -225,7 +243,9 @@ export function analyze(data: CollectedData): AnalysisResult {
       pageSpeedError: data.pageSpeedError,
       lighthouse: ps?.scores ?? null,
       coreWebVitals: ps?.metrics ?? null,
+      builtWith: techStack.filter((t) => ['CMS', 'Site builder', 'Ecommerce', 'Page builder', 'JS framework', 'Hosting'].includes(t.category)).map((t) => t.name),
     },
+    techStack,
   };
 }
 

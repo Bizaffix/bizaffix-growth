@@ -7,6 +7,11 @@ export interface PlaceResult {
   name: string;
   address: string | null;
   website: string | null;
+  /**
+   * True when the source simply has no website on record (OpenStreetMap is volunteer-mapped and
+   * most entries lack one), so a missing website must not be read as "this business has no website".
+   */
+  websiteUnknown?: boolean;
   phone: string | null;
   rating: number | null;
   reviewCount: number | null;

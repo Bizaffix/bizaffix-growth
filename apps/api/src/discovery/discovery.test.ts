@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mapPlace } from './places.client';
-import { signalsFor } from './discovery.service';
+import { signalsFor, WEBSITE_NOT_LISTED } from './discovery.service';
 
 const raw = {
   id: 'ChIJ123',
@@ -70,4 +70,27 @@ test('OSM: maps an element like a Places result', () => {
   assert.equal(p.rating, null);
   assert.equal(p.mapsUrl, 'https://www.openstreetmap.org/node/42');
   assert.equal(mapElement({ type: 'node', id: 1, tags: { amenity: 'dentist' } }, { city: null, country: null }), null, 'unnamed places are skipped');
+});
+
+test('OSM: a missing website tag means unknown, not "No website"', () => {
+  const ctx = { city: 'Dubai', country: 'United Arab Emirates' };
+  const el = (tags: Record<string, string>) => mapElement({ type: 'node', id: 7, tags: { name: 'Nagem Dental Center', amenity: 'dentist', ...tags } }, ctx)!;
+
+  const bare = el({});
+  assert.equal(bare.website, null);
+  assert.equal(bare.websiteUnknown, true);
+  const signals = signalsFor(bare);
+  assert.ok(!signals.includes('No website'), 'must not claim the business has no website');
+  assert.ok(signals.includes(WEBSITE_NOT_LISTED));
+
+  // Google leaves websiteUnknown unset: there a missing website is a real signal.
+  assert.ok(signalsFor(mapPlace(raw)).includes('No website'));
+
+  assert.equal(el({ 'contact:url': 'nagem.ae' }).website, 'https://nagem.ae');
+  assert.equal(el({ 'operator:website': 'https://group.example/' }).website, 'https://group.example/');
+  assert.equal(el({ email: 'info@nagemdental.ae' }).website, 'https://nagemdental.ae', "the business's own email domain");
+  assert.equal(el({ email: 'nagemdental@gmail.com' }).website, null, 'a mailbox provider is not their website');
+  assert.equal(el({ 'contact:facebook': 'nagemdental' }).website, 'https://www.facebook.com/nagemdental');
+  assert.equal(el({ 'contact:instagram': 'https://instagram.com/nagem' }).website, 'https://instagram.com/nagem');
+  assert.equal(el({ website: 'nagem.ae' }).websiteUnknown, undefined);
 });

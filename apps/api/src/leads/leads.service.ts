@@ -5,6 +5,7 @@ import { Prisma } from '../generated/prisma/client';
 import { domainOf, normalizeUrl } from '../common/url';
 import { AuthUser } from '../auth/decorators';
 import { CreateLeadInput, ListLeadsInput, UpdateLeadInput } from './leads.schemas';
+import { WebhooksService } from '../webhooks/webhooks.service';
 
 const leadListInclude = {
   company: { select: { id: true, name: true, domain: true, website: true, industry: true, country: true, city: true } },
@@ -13,7 +14,10 @@ const leadListInclude = {
 
 @Injectable()
 export class LeadsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly webhooks: WebhooksService,
+  ) {}
 
   async list(orgId: string, q: ListLeadsInput) {
     const where: Prisma.LeadWhereInput = {
@@ -73,7 +77,7 @@ export class LeadsService {
     const website = input.company.website ? normalizeUrl(input.company.website).origin : undefined;
     const domain = website ? domainOf(website) : null;
 
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       let company = domain
         ? await tx.company.findUnique({ where: { organizationId_domain: { organizationId: orgId, domain } } })
         : null;
@@ -121,6 +125,8 @@ export class LeadsService {
       });
       return lead;
     });
+    await this.webhooks.emitLead(orgId, 'lead.created', created.id, { source: input.source });
+    return created;
   }
 
   async update(user: AuthUser, id: string, input: UpdateLeadInput) {
@@ -134,7 +140,7 @@ export class LeadsService {
       if (!member) throw new NotFoundException('Owner is not a member of this organization');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       const lead = await tx.lead.update({ where: { id }, data: input, include: leadListInclude });
       if (input.stage && input.stage !== existing.stage) {
         await tx.activity.create({
@@ -150,6 +156,10 @@ export class LeadsService {
       }
       return lead;
     });
+    if (input.stage && input.stage !== existing.stage) {
+      await this.webhooks.emitLead(user.organizationId, 'lead.stage_changed', id, { from: existing.stage, to: input.stage, by: 'user' });
+    }
+    return updated;
   }
 
   async addNote(user: AuthUser, id: string, content: string) {

@@ -15,6 +15,7 @@ import { WriterContext, WriterService } from './writer.service';
 import { ClassifierService } from './classifier.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { bookingConfig } from '../booking/booking.utils';
+import { WebhooksService } from '../webhooks/webhooks.service';
 
 const DAY = 86_400_000;
 
@@ -75,6 +76,7 @@ export class OutreachEngine {
     private readonly writer: WriterService,
     private readonly classifier: ClassifierService,
     private readonly notifications: NotificationsService,
+    private readonly webhooks: WebhooksService,
     @InjectQueue(OUTREACH_QUEUE) private readonly queue: Queue<OutreachJob>,
   ) {}
 
@@ -330,6 +332,11 @@ export class OutreachEngine {
 
     const now = new Date();
     await this.prisma.outreachMessage.update({ where: { id: m.id }, data: { status: 'SENT', sentAt: now, externalId, error: null } });
+    if (m.leadId) {
+      await this.webhooks.emitLead(m.organizationId, 'email.sent', m.leadId, {
+        message: { id: m.id, kind: m.kind, channel: m.channel, to: m.address, subject: m.subject, body: m.body.slice(0, 2000) },
+      });
+    }
     if (m.kind === 'reply') {
       if (m.leadId) await this.activity(m.organizationId, m.leadId, 'REPLY_SENT', `Reply sent to ${m.address}${m.subject ? `: "${m.subject}"` : ''} (with booking link)`, 'SYSTEM', 'outreach');
       return true;
@@ -576,6 +583,14 @@ export class OutreachEngine {
       );
     }
 
+    if (out.leadId && category !== 'BOUNCE') {
+      const reply = { id: inboundId, channel: msg.channel, from: msg.from, subject: msg.subject || null, text: msg.text.slice(0, 3000), classification: category, reason };
+      await this.webhooks.emitLead(org, 'reply.received', out.leadId, { reply });
+      if (category === 'INTERESTED' || category === 'QUESTION') {
+        await this.webhooks.emitLead(org, 'reply.interested', out.leadId, { reply, replyDraftReady: effect.includes('drafted') });
+      }
+    }
+
     // Auto-replies aren't worth a ping; everything else is.
     if (category !== 'OUT_OF_OFFICE') {
       const company = out.leadId
@@ -762,6 +777,7 @@ export class OutreachEngine {
       company: {
         name: c.name,
         website: c.website,
+        sourceRef: c.sourceRef,
         domain: c.domain,
         city: c.city,
         country: c.country,
@@ -840,6 +856,7 @@ export class OutreachEngine {
     if (!lead || !from.includes(lead.stage)) return false;
     await this.prisma.lead.update({ where: { id: leadId }, data: { stage: to } });
     await this.activity(organizationId, leadId, 'STAGE_CHANGE', `Stage changed from ${lead.stage} to ${to} (${why})`, 'AGENT', 'outreach', { from: lead.stage, to });
+    await this.webhooks.emitLead(organizationId, 'lead.stage_changed', leadId, { from: lead.stage, to, by: 'outreach', reason: why });
     return true;
   }
 

@@ -72,10 +72,22 @@ services:
       WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
       WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v23.0}
       WHATSAPP_DAILY_LIMIT: ${WHATSAPP_DAILY_LIMIT:-100}
+      # Meta Lead Ads: Facebook + Instagram lead forms (optional)
+      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_PAGE_ACCESS_TOKEN: ${META_PAGE_ACCESS_TOKEN:-}
+      META_PAGE_ID: ${META_PAGE_ID:-}
+      META_ORGANIZATION_ID: ${META_ORGANIZATION_ID:-}
+      META_SEQUENCE_ID: ${META_SEQUENCE_ID:-}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v23.0}
       # Push notifications (keep the same keys forever, or everyone must re-enable push)
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Integrations: allow webhooks to private addresses (n8n on the same server, e.g. http://n8n:5678/webhook/...)
+      WEBHOOKS_ALLOW_PRIVATE: ${WEBHOOKS_ALLOW_PRIVATE:-false}
+      # Website analytics: secret mixed into the daily id of visitors who have not accepted cookies (falls back to JWT_SECRET)
+      TRACKING_SALT: ${TRACKING_SALT:-}
       # Booking page
       BOOKING_MEETING_LINK: ${BOOKING_MEETING_LINK:-}
       BOOKING_DURATION_MIN: ${BOOKING_DURATION_MIN:-30}

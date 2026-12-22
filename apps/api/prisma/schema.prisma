@@ -59,6 +59,10 @@ model Organization {
   id         String         @id @default(cuid())
   name       String
   createdAt  DateTime       @default(now())
+  /// Slack Incoming Webhook URL for alerts (AES-256-GCM encrypted).
+  slackWebhookEncrypted String?
+  /// Also post each daily website audit summary to Slack.
+  slackDailySummary     Boolean @default(true)
   members    Membership[]
   companies  Company[]
   contacts   Contact[]
@@ -77,6 +81,11 @@ model Organization {
   notifications     Notification[]
   monitoredSites    MonitoredSite[]
   meetings          Meeting[]
+  metaLeads         MetaLead[]
+  webhookEndpoints  WebhookEndpoint[]
+  apiKeys           ApiKey[]
+  webSessions       WebSession[]
+  webEvents         WebEvent[]
 }
 
 model User {
@@ -192,6 +201,7 @@ model Lead {
   autopilotCheckedAt DateTime?
   autopilotRule      AutopilotRule? @relation(fields: [autopilotRuleId], references: [id], onDelete: SetNull)
   meetings           Meeting[]
+  metaLeads          MetaLead[]
 
   @@index([organizationId, stage])
   @@index([autopilotRuleId, autopilotCheckedAt])
@@ -224,6 +234,8 @@ model WebsiteAudit {
   scores              Json?
   findings            Json?
   recommendedServices Json?
+  /// Detected technology (CMS, framework, hosting, analytics...): TechItem[].
+  techStack           Json?
   aiSummary           Json?
   /// Raw collected signals (headers, PageSpeed metrics...) for debugging and re-scoring.
   rawData             Json?
@@ -606,8 +618,59 @@ model MonitoredSite {
   organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   audits         WebsiteAudit[]
 
+  /* ---- Uptime monitoring (every few minutes) ---- */
+  uptimeEnabled       Boolean   @default(true)
+  /// Minutes between uptime checks.
+  uptimeIntervalMin   Int       @default(5)
+  /// Text that must appear on the page (catches blank / hacked / error pages that still return 200).
+  keyword             String?
+  nextUptimeAt        DateTime?
+  /// UNKNOWN | UP | SLOW | DOWN
+  uptimeStatus        String    @default("UNKNOWN")
+  consecutiveFailures Int       @default(0)
+  lastCheckAt         DateTime?
+  lastStatusCode      Int?
+  lastResponseMs      Int?
+  lastError           String?
+  lastAlertAt         DateTime?
+  sslExpiresAt        DateTime?
+  sslWarnedAt         DateTime?
+  uptimeChecks        UptimeCheck[]
+  incidents           UptimeIncident[]
+
   @@unique([organizationId, url])
   @@index([enabled, nextRunAt])
+  @@index([uptimeEnabled, nextUptimeAt])
+}
+
+/// One uptime probe of a monitored website (kept 30 days).
+model UptimeCheck {
+  id         String        @id @default(cuid())
+  siteId     String
+  checkedAt  DateTime      @default(now())
+  ok         Boolean
+  statusCode Int?
+  responseMs Int?
+  /// DNS | TIMEOUT | REFUSED | CONNECTION | SSL | HTTP_5XX | HTTP_4XX | REDIRECT_LOOP | KEYWORD_MISSING | BLOCKED | UNKNOWN
+  errorKind  String?
+  error      String?
+  site       MonitoredSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId, checkedAt])
+}
+
+/// A period when a monitored website was down.
+model UptimeIncident {
+  id         String        @id @default(cuid())
+  siteId     String
+  startedAt  DateTime
+  resolvedAt DateTime?
+  errorKind  String
+  /// Plain-language cause, e.g. "HTTP 503 Service Unavailable: the server is overloaded or the app crashed".
+  cause      String
+  site       MonitoredSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId, startedAt])
 }
 
 /// A meeting booked by a lead on our booking page (or added by hand).
@@ -630,4 +693,136 @@ model Meeting {
 
   @@index([organizationId, startsAt])
   @@index([leadId])
+}
+
+/// A lead form submission received from Meta Lead Ads (Facebook / Instagram). One row per Meta
+/// leadgen_id, so a webhook delivered twice never creates a second lead.
+model MetaLead {
+  id             String       @id @default(cuid())
+  organizationId String
+  leadgenId      String       @unique
+  pageId         String
+  formId         String?
+  adId           String?
+  /// facebook | instagram
+  platform       String       @default("facebook")
+  /// PENDING | IMPORTED | MERGED (added to an existing open lead) | FAILED
+  status         String       @default("PENDING")
+  leadId         String?
+  error          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lead           Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+}
+
+/// Outgoing webhook (e.g. an n8n Webhook node): receives signed JSON for the chosen events.
+model WebhookEndpoint {
+  id              String            @id @default(cuid())
+  organizationId  String
+  url             String
+  description     String?
+  /// Event names, e.g. ["lead.created", "reply.interested"]; ["*"] = all events.
+  events          String[]
+  /// HMAC-SHA256 signing secret (AES-256-GCM encrypted).
+  secretEncrypted String
+  enabled         Boolean           @default(true)
+  /// Consecutive failed deliveries; the endpoint is paused after too many.
+  failureCount    Int               @default(0)
+  lastDeliveryAt  DateTime?
+  createdById     String?
+  createdAt       DateTime          @default(now())
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  deliveries      WebhookDelivery[]
+}
+
+/// One attempt-tracked delivery of an event to a webhook (kept 30 days).
+model WebhookDelivery {
+  id           String          @id @default(cuid())
+  endpointId   String
+  event        String
+  payload      Json
+  /// PENDING | SUCCESS | FAILED
+  status       String          @default("PENDING")
+  attempts     Int             @default(0)
+  responseCode Int?
+  error        String?
+  createdAt    DateTime        @default(now())
+  deliveredAt  DateTime?
+  endpoint     WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([endpointId, createdAt])
+}
+
+/// API key for tools like n8n to call this app (stored as a SHA-256 hash; shown once at creation).
+model ApiKey {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  /// First characters, shown in the list so keys can be told apart.
+  prefix         String
+  keyHash        String       @unique
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+/// First-party website analytics: one row per visit to the public website.
+model WebSession {
+  id             String       @id @default(cuid())
+  organizationId String
+  /// The browser's session id, or for visitors who have not consented a daily-rotating hash.
+  clientId       String
+  /// Long-lived visitor id. Null when the visitor has not consented to being recognised.
+  visitorId      String?
+  anonymous      Boolean      @default(false)
+  startedAt      DateTime
+  lastSeenAt     DateTime
+  landingPath    String
+  exitPath       String
+  referrerHost   String?
+  /// search | social | ads | email | campaign | referral | direct
+  source         String       @default("direct")
+  utmSource      String?
+  utmMedium      String?
+  utmCampaign    String?
+  utmTerm        String?
+  utmContent     String?
+  country        String?
+  city           String?
+  /// mobile | tablet | desktop
+  device         String       @default("desktop")
+  browser        String?
+  os             String?
+  isReturning    Boolean      @default(false)
+  pageviewCount  Int          @default(0)
+  durationMs     Int          @default(0)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  events         WebEvent[]
+
+  @@index([organizationId, startedAt])
+  @@index([organizationId, lastSeenAt])
+  @@index([organizationId, clientId, lastSeenAt])
+  @@index([organizationId, visitorId])
+}
+
+model WebEvent {
+  id             String       @id @default(cuid())
+  organizationId String
+  sessionId      String
+  /// pageview | click | page_leave | form_submit | conversion | js_error | api_error | not_found | perf
+  type           String
+  name           String?
+  path           String
+  ts             DateTime
+  data           Json?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  session        WebSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, type, ts])
+  @@index([sessionId, ts])
 }

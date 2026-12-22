@@ -52,6 +52,12 @@ async function runReport(token: string, propertyId: string, body: object): Promi
 const dims = (...names: string[]) => names.map((name) => ({ name }));
 const mets = (...names: string[]) => names.map((name) => ({ name }));
 
+/** Events GA4 collects by itself. Everything else is an action the site chose to track (leads, booking clicks...). */
+const AUTOMATIC_EVENTS = [
+  'page_view', 'session_start', 'first_visit', 'user_engagement', 'scroll', 'click', 'file_download', 'form_start', 'form_submit',
+  'video_start', 'video_progress', 'video_complete', 'view_search_results',
+];
+
 export async function ga4Report(token: string, propertyId: string, days: number) {
   const dateRanges = [{ startDate: `${days}daysAgo`, endDate: 'today' }];
   const top = (dimension: string, metric = 'sessions', limit = 10) =>
@@ -63,7 +69,7 @@ export async function ga4Report(token: string, propertyId: string, days: number)
       limit,
     }).then((rows) => rows.map((r) => ({ name: r.dims[0] || '(not set)', value: r.mets[0] })));
 
-  const [totals, daily, channels, countries, cities, devices, browsers, os, landingPages, pages, newVsReturning, realtime] =
+  const [totals, daily, channels, countries, cities, devices, browsers, os, landingPages, pages, newVsReturning, actions, realtime] =
     await Promise.all([
       runReport(token, propertyId, {
         dateRanges,
@@ -84,6 +90,14 @@ export async function ga4Report(token: string, propertyId: string, days: number)
       top('landingPagePlusQueryString'),
       top('pagePath', 'screenPageViews'),
       top('newVsReturning', 'activeUsers'),
+      runReport(token, propertyId, {
+        dateRanges,
+        dimensions: dims('eventName'),
+        metrics: mets('eventCount'),
+        dimensionFilter: { notExpression: { filter: { fieldName: 'eventName', inListFilter: { values: AUTOMATIC_EVENTS } } } },
+        orderBys: [{ metric: { metricName: 'eventCount' }, desc: true }],
+        limit: 10,
+      }).then((rows) => rows.map((r) => ({ name: r.dims[0], value: r.mets[0] }))),
       gfetch(token, `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runRealtimeReport`, {
         metrics: mets('activeUsers'),
       }).then((j) => Number(j.rows?.[0]?.metricValues?.[0]?.value ?? 0)).catch(() => null),
@@ -112,6 +126,7 @@ export async function ga4Report(token: string, propertyId: string, days: number)
     landingPages,
     topPages: pages,
     newVsReturning,
+    actions,
   };
 }
 

@@ -11,3 +11,7 @@ dump.rdb
 *.tsbuildinfo
 .local-services/
 .test-dist/
+.env.production
+
+# Location database for website analytics (downloaded, not committed)
+geoip/

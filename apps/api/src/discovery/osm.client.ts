@@ -98,11 +98,34 @@ interface OsmElement {
 
 const label = (v: string) => v.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 
-function website(t: Record<string, string>): string | null {
-  const w = t.website ?? t['contact:website'] ?? t.url ?? null;
-  if (!w) return null;
-  const first = w.split(/[;\s]/)[0];
+/** Mailbox providers: an address there says nothing about the business's own domain. */
+const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|proton|protonmail|gmx|mail|zoho|yandex|rediffmail|btinternet|sky|emirates|eim)\./i;
+
+const asUrl = (v: string) => {
+  const first = v.split(/[;\s]/)[0];
   return /^https?:\/\//i.test(first) ? first : `https://${first}`;
+};
+
+/** A social tag is either a full link or just the page name / @handle. */
+const socialUrl = (host: string, v: string) => (/^https?:\/\//i.test(v) || v.includes(`${host}/`) ? asUrl(v) : `https://www.${host}/${v.replace(/^@/, '')}`);
+
+/**
+ * The business's website from its OSM tags, most reliable first: a website tag, then the domain of
+ * its own email address, then a social page. Null means OpenStreetMap has nothing on record,
+ * which is common and does not mean the business has no website.
+ */
+function website(t: Record<string, string>): string | null {
+  const w = t.website ?? t['contact:website'] ?? t.url ?? t['contact:url'] ?? t['website:en'] ?? t['operator:website'] ?? t['brand:website'];
+  if (w?.trim()) return asUrl(w.trim());
+
+  const mailDomain = (t.email ?? t['contact:email'])?.split(/[;,\s]/)[0].split('@')[1]?.toLowerCase();
+  if (mailDomain && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(mailDomain) && !FREE_MAIL.test(mailDomain)) return `https://${mailDomain}`;
+
+  const fb = t['contact:facebook'] ?? t.facebook;
+  if (fb?.trim()) return socialUrl('facebook.com', fb.trim());
+  const ig = t['contact:instagram'] ?? t.instagram;
+  if (ig?.trim()) return socialUrl('instagram.com', ig.trim());
+  return null;
 }
 
 /** Maps an Overpass element to the same shape as a Google Places result. */
@@ -115,11 +138,13 @@ export function mapElement(el: OsmElement, ctx: { city: string | null; country: 
   const city = t['addr:city'] ?? ctx.city;
   const address = [street, t['addr:city'], t['addr:postcode']].filter(Boolean).join(', ') || null;
   const disused = Object.keys(t).some((k) => k.startsWith('disused:') || k.startsWith('abandoned:'));
+  const site = website(t);
   return {
     placeId: `osm:${el.type}/${el.id}`,
     name,
     address,
-    website: website(t),
+    website: site,
+    ...(site ? {} : { websiteUnknown: true }),
     phone: t.phone ?? t['contact:phone'] ?? t['contact:mobile'] ?? null,
     rating: null,
     reviewCount: null,

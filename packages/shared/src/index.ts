@@ -91,6 +91,39 @@ export interface RecommendedService {
   reason: string;
 }
 
+/** Technology detected on an audited website (Website Audit → "Built with"). */
+export type TechCategory =
+  | 'CMS'
+  | 'Site builder'
+  | 'Ecommerce'
+  | 'Page builder'
+  | 'JS framework'
+  | 'JS library'
+  | 'CSS framework'
+  | 'Language'
+  | 'Web server'
+  | 'Hosting'
+  | 'CDN'
+  | 'Analytics'
+  | 'Tag manager'
+  | 'Marketing'
+  | 'SEO'
+  | 'Performance'
+  | 'Live chat'
+  | 'Booking'
+  | 'Forms'
+  | 'Payments'
+  | 'Security'
+  | 'Fonts';
+
+export interface TechItem {
+  name: string;
+  category: TechCategory;
+  version?: string;
+  /** How it was detected, e.g. "generator tag", "server header". */
+  evidence: string;
+}
+
 export interface AuditAiSummary {
   executiveSummary: string;
   topPriorities: string[];
@@ -158,3 +191,21 @@ export const OUTREACH_PLACEHOLDERS = {
   senderName: 'Your name (sender)',
 } as const;
 export type OutreachPlaceholder = keyof typeof OUTREACH_PLACEHOLDERS;
+
+/* ---------------- Integrations: outgoing webhook events ---------------- */
+
+export const WEBHOOK_EVENTS = {
+  'lead.created': 'A new lead was added (manual, Autopilot, Lead Generation, API, Meta)',
+  'lead.stage_changed': 'A lead moved to another pipeline stage',
+  'reply.received': 'A lead replied (any type)',
+  'reply.interested': 'A lead replied Interested or asked a Question',
+  'email.sent': 'An outreach email or reply was sent',
+  'meeting.booked': 'A lead booked a meeting',
+  'meeting.cancelled': 'A meeting was cancelled',
+  'website.down': 'A monitored website went down (with the exact fault)',
+  'website.up': 'A monitored website is back up',
+  'website.ssl_expiring': 'A website SSL certificate expires soon',
+  'website.audit_completed': 'The daily website audit finished',
+  'autopilot.run_completed': 'An Autopilot search finished',
+} as const;
+export type WebhookEvent = keyof typeof WEBHOOK_EVENTS;

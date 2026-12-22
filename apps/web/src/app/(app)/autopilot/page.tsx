@@ -271,6 +271,7 @@ function RuleForm({
         {v.onlyWithoutWebsite && (
           <p className="text-xs text-amber-700 sm:col-span-2 lg:col-span-3">
             Businesses without a website usually have no public email, so most can&apos;t be emailed automatically. They&apos;ll still be added to the CRM for calls.
+            {v.source === 'openstreetmap' && ' On OpenStreetMap this means "no website listed on the map": many of these businesses do have one, so check before pitching a new website.'}
           </p>
         )}
       </form>

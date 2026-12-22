@@ -9,6 +9,8 @@ export interface QualificationInput {
   industry: string | null;
   country: string | null;
   hasWebsite: boolean;
+  /** No website on record, but the source (OpenStreetMap) often omits them, so it may well have one. */
+  websiteUnknown?: boolean;
   auditScore: number | null;
   hasBusinessEmail: boolean;
   hasPhone: boolean;
@@ -72,7 +74,8 @@ export function scoreLead(i: QualificationInput, cfg: QualificationConfig): Qual
   else add('location', 7, `outside main target markets (${i.country})`);
 
   // Website opportunity: weaker websites = more need for Bizaffix services.
-  if (!i.hasWebsite) add('website', 25, 'no website — strong need for web presence');
+  if (!i.hasWebsite && i.websiteUnknown) add('website', 10, 'website not listed on the map — check whether they have one');
+  else if (!i.hasWebsite) add('website', 25, 'no website — strong need for web presence');
   else if (i.auditScore == null) add('website', 10, 'website not audited yet');
   else if (i.auditScore < 50) add('website', 25, `website scores ${i.auditScore}/100 — major improvement needed`);
   else if (i.auditScore < 70) add('website', 18, `website scores ${i.auditScore}/100 — clear improvement potential`);

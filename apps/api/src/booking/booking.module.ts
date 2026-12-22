@@ -9,6 +9,7 @@ import { MailerService } from '../outreach/mailer.service';
 import { outreachConfig } from '../outreach/outreach.config';
 import { readToken, textToHtml } from '../outreach/outreach.utils';
 import { bookingConfig, buildIcs, generateSlots } from './booking.utils';
+import { WebhooksService } from '../webhooks/webhooks.service';
 
 const BookSchema = z.object({
   start: z.iso.datetime(),
@@ -28,6 +29,7 @@ export class BookingService {
     private readonly prisma: PrismaService,
     private readonly mailer: MailerService,
     private readonly notifications: NotificationsService,
+    private readonly webhooks: WebhooksService,
   ) {}
 
   private async leadFromToken(token: string) {
@@ -105,6 +107,9 @@ export class BookingService {
       url: `/leads/${lead.id}`,
     });
     await this.sendInvites(meeting.id, 'REQUEST').catch((e) => this.logger.warn(`Invite email failed: ${(e as Error).message}`));
+    const meetingData = { id: meeting.id, startsAt: start.toISOString(), endsAt: end.toISOString(), when, attendeeName: input.name, attendeeEmail: input.email, notes: input.notes ?? null, meetingLink: cfg.meetingLink || null };
+    await this.webhooks.emitLead(lead.organizationId, 'meeting.booked', lead.id, { meeting: meetingData });
+    if (EARLY.includes(lead.stage)) await this.webhooks.emitLead(lead.organizationId, 'lead.stage_changed', lead.id, { from: lead.stage, to: 'MEETING_BOOKED', by: 'booking' });
     return { booked: true, start, end, when };
   }
 
@@ -174,6 +179,7 @@ export class BookingService {
     await this.prisma.meeting.update({ where: { id }, data: { status: 'CANCELLED' } });
     await this.prisma.activity.create({ data: { organizationId: m.organizationId, leadId: m.leadId, type: 'MEETING_CANCELLED', content: `Meeting on ${this.formatWhen(m.startsAt, bookingConfig().timezone)} cancelled.`, actorId: user.userId } });
     await this.sendInvites(id, 'CANCEL').catch((e) => this.logger.warn(`Cancel email failed: ${(e as Error).message}`));
+    await this.webhooks.emitLead(m.organizationId, 'meeting.cancelled', m.leadId, { meeting: { id: m.id, startsAt: m.startsAt.toISOString(), attendeeName: m.attendeeName, attendeeEmail: m.attendeeEmail } });
     return { cancelled: true };
   }
 }

@@ -11,7 +11,10 @@ import { analyze } from './checks/analyzer';
 import { generateAiSummary, ruleBasedSummary } from './ai-summary';
 import { compareAudits, comparisonHeadline } from './compare';
 import { NotificationsService } from '../notifications/notifications.service';
+import { SlackService } from '../notifications/slack.service';
+import { bookingConfig } from '../booking/booking.utils';
 import type { AuditAiSummary, AuditFinding, AuditScores } from '@bizaffix/shared';
+import { WebhooksService } from '../webhooks/webhooks.service';
 
 /** Website Audit Agent: collect → analyze → AI summary → save. Runs in the background queue. */
 @Processor(AUDIT_QUEUE, { concurrency: 3 })
@@ -24,6 +27,8 @@ export class AuditProcessor extends WorkerHost {
     private readonly agentRuns: AgentRunService,
     private readonly intel: IntelService,
     private readonly notifications: NotificationsService,
+    private readonly webhooks: WebhooksService,
+    private readonly slack: SlackService,
   ) {
     super();
   }
@@ -49,6 +54,31 @@ export class AuditProcessor extends WorkerHost {
     await this.prisma.websiteAudit.update({ where: { id: auditId }, data: { comparison: comparison as object } });
     const h = comparisonHeadline(site.name, comparison);
     await this.notifications.notify({ organizationId: site.organizationId, type: 'monitor', title: h.title, body: h.body, url: `/sites?site=${site.id}` });
+    await this.slack.send(
+      site.organizationId,
+      {
+        text: `📊 Daily check · ${h.title}`,
+        title: `📊 Daily check · ${h.title}`,
+        lines: [
+          ...(comparison.newIssues.length ? [`*New issues:* ${comparison.newIssues.map((f) => f.title).join('; ')}`] : []),
+          ...(comparison.fixedIssues.length ? [`*Fixed:* ${comparison.fixedIssues.map((f) => f.title).join('; ')}`] : []),
+          ...(comparison.todo.length ? ['*What to fix today:*', ...comparison.todo.slice(0, 5).map((t, i) => `${i + 1}. ${t.replace(/^NEW · /, '🆕 ')}`)] : ['Nothing important to fix. 👍']),
+        ],
+        buttons: [{ text: 'Full report', url: `${bookingConfig().publicWebUrl}/audits/${auditId}` }],
+      },
+      { dailySummary: true },
+    );
+    await this.webhooks.emit(site.organizationId, 'website.audit_completed', {
+      site: { id: site.id, name: site.name, url: site.url },
+      auditId,
+      score: comparison.score,
+      scoreDelta: comparison.scoreDelta,
+      counts: comparison.counts,
+      newIssues: comparison.newIssues.map((f) => ({ title: f.title, severity: f.severity, category: f.category, recommendation: f.recommendation })),
+      fixedIssues: comparison.fixedIssues.map((f) => f.title),
+      todo: comparison.todo,
+      reportUrl: `${bookingConfig().publicWebUrl}/audits/${auditId}`,
+    });
   }
 
   async process(job: Job<AuditJobData>) {
@@ -80,6 +110,7 @@ export class AuditProcessor extends WorkerHost {
             scores: analysis.scores,
             findings: analysis.findings as object[],
             recommendedServices: analysis.recommendedServices as object[],
+            techStack: analysis.techStack as object[],
             aiSummary: aiSummary as object,
             rawData: { ...raw, facts: analysis.facts } as object,
             completedAt: new Date(),

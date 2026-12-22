@@ -22,6 +22,15 @@ test('off-target business with a strong website scores LOW', () => {
   assert.equal(r.priority, 'LOW');
 });
 
+test('a website missing only from the map data is not scored as "no website"', () => {
+  const lead = { ...base, industry: 'Healthcare', country: 'UK', hasWebsite: false };
+  const confirmed = scoreLead(lead, cfg);
+  const unknown = scoreLead({ ...lead, websiteUnknown: true }, cfg);
+  assert.equal(confirmed.breakdown.website, 25);
+  assert.equal(unknown.breakdown.website, 10);
+  assert.ok(!unknown.reasons.some((r) => r.includes('no website')));
+});
+
 test('no website is a strong opportunity signal', () => {
   const withSite = scoreLead({ ...base, industry: 'Healthcare', country: 'UK', auditScore: 90 }, cfg);
   const noSite = scoreLead({ ...base, industry: 'Healthcare', country: 'UK', hasWebsite: false }, cfg);

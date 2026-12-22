@@ -10,6 +10,7 @@ import { AUDIT_CATEGORY_LABELS, type AuditCategory, type AuditFinding } from '@b
 import { api, fetcher } from '@/lib/api';
 import { scoreBg, scoreColor, timeAgo, timeUntil } from '@/lib/format';
 import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, PageHeader, Select, Spinner } from '@/components/ui';
+import { SlackCard, UptimePanel, type UptimeSite } from './uptime-panel';
 
 interface Comparison {
   previousScore: number | null;
@@ -21,7 +22,7 @@ interface Comparison {
   todo: string[];
   counts: { critical: number; warning: number; info: number };
 }
-interface Site {
+interface Site extends UptimeSite {
   id: string;
   name: string;
   url: string;
@@ -38,7 +39,7 @@ function SitesView() {
   const params = useSearchParams();
   const focus = params.get('site');
   const { data, mutate } = useSWR<{ timezone: string; sites: Site[] }>('/sites', fetcher, {
-    refreshInterval: (d) => (d?.sites.some((s) => s.running) ? 5000 : 60_000),
+    refreshInterval: (d) => (d?.sites.some((s) => s.running) ? 5000 : 30_000),
   });
   const [adding, setAdding] = useState(false);
 
@@ -46,9 +47,10 @@ function SitesView() {
     <>
       <PageHeader
         title="My Websites"
-        description="Websites you look after. The Website Audit Agent checks each one every day and tells you what changed and what to fix."
+        description="Websites you look after. Uptime is checked every few minutes (alerts with the exact fault, also on Slack), and a full audit runs every day."
         actions={!adding && <Button onClick={() => setAdding(true)}><Plus size={16} /> Add website</Button>}
       />
+      <SlackCard />
       {adding && <AddSite timezone={data?.timezone ?? ''} onDone={async () => { setAdding(false); await mutate(); }} onCancel={() => setAdding(false)} />}
       {!data ? (
         <Spinner />
@@ -191,7 +193,9 @@ function SiteCard({ site: s, timezone, highlight, onChange }: { site: Site; time
         </div>
       </div>
 
-      {lastFailed && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">Last check failed: {lastFailed.error}</p>}
+      <UptimePanel site={s} onChange={onChange} />
+
+      {lastFailed && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">Last daily audit failed: {lastFailed.error}</p>}
 
       {c && (
         <div className="mt-4 grid gap-4 lg:grid-cols-3">

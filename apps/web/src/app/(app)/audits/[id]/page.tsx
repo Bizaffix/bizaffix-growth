@@ -5,8 +5,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
-import { AlertCircle, AlertTriangle, ArrowLeft, Info, Printer, Sparkles, UserPlus } from 'lucide-react';
-import { AUDIT_CATEGORIES, AUDIT_CATEGORY_LABELS, type AuditCategory, type Severity } from '@bizaffix/shared';
+import { AlertCircle, AlertTriangle, ArrowLeft, Info, Layers, Printer, Sparkles, UserPlus } from 'lucide-react';
+import { AUDIT_CATEGORIES, AUDIT_CATEGORY_LABELS, type AuditCategory, type Severity, type TechItem } from '@bizaffix/shared';
 import { api, fetcher } from '@/lib/api';
 import { scoreBg, scoreColor } from '@/lib/format';
 import type { Audit } from '@/lib/types';
@@ -18,6 +18,39 @@ const SEVERITY: Record<Severity, { icon: typeof Info; cls: string; label: string
   warning: { icon: AlertTriangle, cls: 'text-amber-600 bg-amber-50', label: 'Warning' },
   info: { icon: Info, cls: 'text-sky-600 bg-sky-50', label: 'Suggestion' },
 };
+
+/** "Built with": detected CMS, framework, hosting, analytics… grouped by category. */
+function TechStackCard({ stack }: { stack: TechItem[] | null }) {
+  if (stack === null) return null; // audit ran before stack detection existed
+  const groups = new Map<string, TechItem[]>();
+  for (const t of stack) groups.set(t.category, [...(groups.get(t.category) ?? []), t]);
+
+  return (
+    <Card className="mt-6 p-6">
+      <h2 className="mb-1 flex items-center gap-2 font-medium"><Layers size={18} className="text-brand-600" /> Built with</h2>
+      <p className="mb-4 text-xs text-slate-500">Technology detected on the homepage. Sites can hide some tools, so this list may be incomplete.</p>
+      {stack.length === 0 ? (
+        <p className="text-sm text-slate-500">No common platforms or tools were detected. The site may be custom-built or hide its technology.</p>
+      ) : (
+        <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[...groups].map(([category, items]) => (
+            <div key={category}>
+              <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{category}</dt>
+              <dd className="mt-1 flex flex-wrap gap-1.5">
+                {items.map((t) => (
+                  <span key={t.name} title={`Detected from: ${t.evidence}`} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-sm text-slate-800">
+                    {t.name}
+                    {t.version && <span className="ml-1 tabular-nums text-slate-500">{t.version}</span>}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Card>
+  );
+}
 
 export default function AuditReportPage() {
   const { id } = useParams<{ id: string }>();
@@ -133,6 +166,8 @@ export default function AuditReportPage() {
           )}
         </Card>
       </div>
+
+      <TechStackCard stack={a.techStack} />
 
       {a.aiSummary && (
         <Card className="mt-6 p-6">

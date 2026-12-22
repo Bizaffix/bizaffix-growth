@@ -2,6 +2,12 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "api",
+      "runtimeExecutable": "corepack",
+      "runtimeArgs": ["pnpm", "--filter", "@bizaffix/api", "dev"],
+      "port": 4000
+    },
+    {
       "name": "web",
       "runtimeExecutable": "corepack",
       "runtimeArgs": ["pnpm", "--filter", "@bizaffix/web", "dev"],

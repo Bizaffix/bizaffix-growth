@@ -182,9 +182,12 @@ export class DiscoveryService implements OnModuleInit {
   }
 }
 
+/** OpenStreetMap has no website on record. That is a gap in the map data, not a fact about the business. */
+export const WEBSITE_NOT_LISTED = 'Website not listed on the map (unverified)';
+
 export function signalsFor(p: PlaceResult): string[] {
   const s: string[] = [];
-  if (!p.website) s.push('No website');
+  if (!p.website) s.push(p.websiteUnknown ? WEBSITE_NOT_LISTED : 'No website');
   else if (/facebook\.com|instagram\.com|linktr\.ee|wixsite\.com|business\.site/i.test(p.website)) s.push('Uses a social page or free site builder as website');
   if (p.rating != null && p.rating < 3.8) s.push(`Low rating (${p.rating}★)`);
   if ((p.reviewCount ?? 0) >= 50) s.push(`Established (${p.reviewCount} reviews)`);

@@ -1,8 +1,11 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put } from '@nestjs/common';
 import { z } from 'zod';
-import { AuthUser, CurrentUser } from '../auth/decorators';
+import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { ZodPipe } from '../common/zod-validation.pipe';
 import { NOTIFICATION_TYPES, NotificationsService } from './notifications.service';
+import { SlackService } from './slack.service';
+
+const SlackSchema = z.object({ webhookUrl: z.string().max(500).nullable().optional(), dailySummary: z.boolean().optional() });
 
 const SubscriptionSchema = z.object({
   endpoint: z.url().max(2000),
@@ -13,7 +16,10 @@ const PrefsSchema = z.object(Object.fromEntries(NOTIFICATION_TYPES.map((t) => [t
 
 @Controller('notifications')
 export class NotificationsController {
-  constructor(private readonly notifications: NotificationsService) {}
+  constructor(
+    private readonly notifications: NotificationsService,
+    private readonly slack: SlackService,
+  ) {}
 
   @Get()
   list(@CurrentUser() user: AuthUser) {
@@ -57,6 +63,26 @@ export class NotificationsController {
   @Put('prefs')
   setPrefs(@CurrentUser() user: AuthUser, @Body(new ZodPipe(PrefsSchema)) body: Record<string, boolean | undefined>) {
     return this.notifications.setPrefs(user.userId, body);
+  }
+
+  /* ---------------- Slack ---------------- */
+
+  @Get('slack')
+  slackSettings(@CurrentUser() user: AuthUser) {
+    return this.slack.settings(user.organizationId);
+  }
+
+  @Roles('ADMIN')
+  @Put('slack')
+  setSlack(@CurrentUser() user: AuthUser, @Body(new ZodPipe(SlackSchema)) body: z.infer<typeof SlackSchema>) {
+    return this.slack.update(user.organizationId, body);
+  }
+
+  @Roles('ADMIN', 'SALES')
+  @Post('slack/test')
+  @HttpCode(200)
+  slackTest(@CurrentUser() user: AuthUser) {
+    return this.slack.test(user.organizationId);
   }
 
   @Post('test')

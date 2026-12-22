@@ -12,6 +12,7 @@ import type {
   ReplyClass,
   Role,
   SequenceStatus,
+  TechItem,
 } from '@bizaffix/shared';
 
 export interface Me {
@@ -119,6 +120,8 @@ export interface Audit extends AuditListItem {
   findings: AuditFinding[] | null;
   recommendedServices: RecommendedService[] | null;
   aiSummary: AuditAiSummary | null;
+  /** null for audits run before stack detection existed. */
+  techStack: TechItem[] | null;
   company: { id: string; name: string; leads: { id: string }[] } | null;
 }
 

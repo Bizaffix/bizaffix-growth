@@ -1,7 +1,8 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Injectable, Logger, Module, NotFoundException, OnModuleInit, Param, Post, Put } from '@nestjs/common';
 import { BullModule, InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
+import { Job, Queue } from 'bullmq';
 import { z } from 'zod';
+import { UptimeService } from './uptime.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { ZodPipe } from '../common/zod-validation.pipe';
@@ -18,6 +19,9 @@ const SiteSchema = z.object({
   name: z.string().trim().max(120).optional(),
   enabled: z.boolean().default(true),
   runHour: z.number().int().min(0).max(23).default(7),
+  uptimeEnabled: z.boolean().default(true),
+  uptimeIntervalMin: z.union([z.literal(1), z.literal(2), z.literal(5), z.literal(10), z.literal(15), z.literal(30), z.literal(60)]).default(5),
+  keyword: z.string().trim().max(120).nullable().optional(),
 });
 type SiteInput = z.infer<typeof SiteSchema>;
 
@@ -31,6 +35,7 @@ export class SitesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audits: AuditService,
+    private readonly uptime: UptimeService,
   ) {}
 
   async list(orgId: string) {
@@ -48,7 +53,13 @@ export class SitesService {
           orderBy: { createdAt: 'desc' },
           select: { id: true, overallScore: true, scores: true, comparison: true, aiSummary: true, completedAt: true },
         });
-        return { ...s, latest, history: history.reverse(), running: history.some((h) => h.status === 'QUEUED' || h.status === 'RUNNING') };
+        return {
+          ...s,
+          latest,
+          history: history.reverse(),
+          running: history.some((h) => h.status === 'QUEUED' || h.status === 'RUNNING'),
+          uptime: await this.uptime.stats(s.id),
+        };
       }),
     );
   }
@@ -75,10 +86,15 @@ export class SitesService {
           runHour: input.runHour,
           // First check right away, then daily at the chosen hour.
           nextRunAt: input.enabled ? nextDailyRun(input.runHour, outreachConfig().timezone) : null,
+          uptimeEnabled: input.uptimeEnabled,
+          uptimeIntervalMin: input.uptimeIntervalMin,
+          keyword: input.keyword || null,
+          nextUptimeAt: new Date(),
           createdById: user.userId,
         },
       });
       if (site.enabled) await this.check(site);
+      if (site.uptimeEnabled) void this.uptime.checkSite(site).catch(() => undefined);
       return site;
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ConflictException('This website is already being monitored');
@@ -98,8 +114,20 @@ export class SitesService {
         enabled: input.enabled,
         runHour: input.runHour,
         nextRunAt: !input.enabled ? null : reschedule ? nextDailyRun(input.runHour, outreachConfig().timezone) : s.nextRunAt,
+        uptimeEnabled: input.uptimeEnabled,
+        uptimeIntervalMin: input.uptimeIntervalMin,
+        keyword: input.keyword === undefined ? s.keyword : input.keyword || null,
+        // Settings changed or monitoring turned on: check again right away.
+        ...(input.uptimeEnabled && (!s.uptimeEnabled || s.uptimeIntervalMin !== input.uptimeIntervalMin || s.keyword !== (input.keyword ?? s.keyword) || s.url !== url)
+          ? { nextUptimeAt: new Date() }
+          : {}),
+        ...(!input.uptimeEnabled ? { uptimeStatus: 'UNKNOWN', consecutiveFailures: 0 } : {}),
       },
     });
+  }
+
+  uptimeNow(user: AuthUser, id: string) {
+    return this.uptime.checkNow(user.organizationId, id);
   }
 
   async remove(orgId: string, id: string) {
@@ -171,6 +199,13 @@ export class SitesController {
   run(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.sites.runNow(user, id);
   }
+
+  /** Immediate uptime probe (returns the result: status, response time, exact fault). */
+  @Roles('ADMIN', 'SALES')
+  @Post(':id/uptime-check')
+  uptimeCheck(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.sites.uptimeNow(user, id);
+  }
 }
 
 @Processor(SITES_QUEUE, { concurrency: 1 })
@@ -178,6 +213,7 @@ export class SitesController {
 export class SitesProcessor extends WorkerHost implements OnModuleInit {
   constructor(
     private readonly sites: SitesService,
+    private readonly uptime: UptimeService,
     @InjectQueue(SITES_QUEUE) private readonly queue: Queue,
   ) {
     super();
@@ -185,16 +221,18 @@ export class SitesProcessor extends WorkerHost implements OnModuleInit {
 
   async onModuleInit() {
     await this.queue.upsertJobScheduler('site-monitor-tick', { every: 5 * 60_000 }, { name: 'tick', data: {}, opts: { removeOnComplete: 50, removeOnFail: 50 } });
+    // Uptime: every minute; each site is checked at its own interval.
+    await this.queue.upsertJobScheduler('site-uptime-tick', { every: 60_000 }, { name: 'uptime', data: {}, opts: { removeOnComplete: 50, removeOnFail: 50 } });
   }
 
-  process() {
-    return this.sites.tick();
+  process(job: Job) {
+    return job.name === 'uptime' ? this.uptime.tick() : this.sites.tick();
   }
 }
 
 @Module({
   imports: [BullModule.registerQueue({ name: SITES_QUEUE }), AuditModule],
   controllers: [SitesController],
-  providers: [SitesService, SitesProcessor],
+  providers: [SitesService, SitesProcessor, UptimeService],
 })
 export class SitesModule {}

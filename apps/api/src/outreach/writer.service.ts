@@ -12,6 +12,8 @@ export interface WriterContext {
   company: {
     name: string;
     website: string | null;
+    /** Where the company came from, e.g. "osm:node/1" (OpenStreetMap) or a Google place id. */
+    sourceRef?: string | null;
     domain: string | null;
     city: string | null;
     country: string | null;
@@ -138,7 +140,12 @@ export class WriterService {
     return [
       `Write ${ctx.stepIndex === 0 ? 'the FIRST cold email' : `follow-up #${ctx.stepIndex} (reply in the same thread)`}.`,
       `Recipient: ${ctx.contact.name}${ctx.contact.title ? `, ${ctx.contact.title}` : ''} (greet as "${vars.firstName}") at ${ctx.company.name}.`,
-      `Company: ${ctx.company.name} · ${[ctx.company.industry, ctx.company.city, ctx.company.country].filter(Boolean).join(' · ') || 'details unknown'} · ${ctx.company.website ?? 'no website'}`,
+      `Company: ${ctx.company.name} · ${[ctx.company.industry, ctx.company.city, ctx.company.country].filter(Boolean).join(' · ') || 'details unknown'} · ${
+        ctx.company.website ??
+        (ctx.company.sourceRef?.startsWith('osm:')
+          ? 'website unknown (we have none on record; do NOT say or imply they have no website)'
+          : 'no website')
+      }`,
       r?.summary || ctx.company.description ? `About them: ${r?.summary ?? ctx.company.description}` : '',
       r?.servicesOffered?.length ? `They offer: ${r.servicesOffered.join(', ')}` : '',
       needs.length ? `Likely needs (from their website): ${needs.join('; ')}` : '',

@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
-import { BarChart3, Bot, Gauge, Globe, LayoutDashboard, LogOut, MapPin, Rocket, Send, Phone, Settings, Users, Sparkles } from 'lucide-react';
+import { Activity, BarChart3, Bot, Gauge, Globe, LayoutDashboard, LogOut, MapPin, Plug, Rocket, Send, Phone, Settings, Users, Sparkles } from 'lucide-react';
 import { fetcher, getToken, setToken } from '@/lib/api';
 import type { Me } from '@/lib/types';
 import { Spinner } from './ui';
@@ -16,12 +16,14 @@ const NAV = [
   { href: '/audits', label: 'Website Audits', icon: Gauge },
   { href: '/sites', label: 'My Websites', icon: Globe },
   { href: '/analytics', label: 'Visitor Analytics', icon: BarChart3 },
+  { href: '/site-analytics', label: 'Site Analytics', icon: Activity, adminOnly: true },
   { href: '/discovery', label: 'Lead Generation', icon: MapPin },
   { href: '/leads', label: 'CRM & Pipeline', icon: Users },
   { href: '/autopilot', label: 'Autopilot', icon: Rocket },
   { href: '/outreach', label: 'Outreach', icon: Send },
   { href: '/agents', label: 'AI Agents', icon: Bot },
   { href: '/settings/team', label: 'Team', icon: Settings },
+  { href: '/settings/integrations', label: 'Integrations', icon: Plug },
 ];
 
 const COMING_SOON = [{ label: 'Sales Calling', icon: Phone, release: 'R3' }];
@@ -37,6 +39,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [router]);
 
   const { data: me } = useSWR<Me>(ready ? '/auth/me' : null, fetcher);
+  // Admin-only pages are hidden from everyone else (the API refuses them too).
+  const nav = NAV.filter((item) => !('adminOnly' in item) || me?.role === 'ADMIN');
 
   if (!ready) {
     return (
@@ -62,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <nav className="flex-1 space-y-1 px-3">
-          {NAV.map(({ href, label, icon: Icon }) => (
+          {nav.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}
@@ -102,7 +106,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile top nav */}
       <div className="no-print fixed inset-x-0 top-0 z-10 flex items-center gap-1 bg-slate-900 px-3 py-2 md:hidden">
         <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-        {NAV.map(({ href, label }) => (
+        {nav.map(({ href, label }) => (
           <Link
             key={href}
             href={href}

@@ -7,12 +7,14 @@ import { ExternalLink, MapPin, Search, Star } from 'lucide-react';
 import { api, fetcher } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, PageHeader, Spinner } from '@/components/ui';
+import { MetaLeadsCard } from '@/components/meta-leads-card';
 
 interface Place {
   placeId: string;
   name: string;
   address: string | null;
   website: string | null;
+  websiteUnknown?: boolean;
   phone: string | null;
   rating: number | null;
   reviewCount: number | null;
@@ -126,8 +128,14 @@ export default function DiscoveryPage() {
           <Field label={source === 'openstreetmap' ? 'Where? (required)' : 'Where?'}><Input name="location" required={source === 'openstreetmap'} placeholder="London, UK" /></Field>
           <Button type="submit" disabled={busy !== null}><Search size={16} /> {busy === 'search' ? 'Searching…' : 'Search'}</Button>
           <label className="flex items-center gap-2 text-sm text-slate-600 sm:col-span-3">
-            <input type="checkbox" name="noWebsite" className="rounded" /> Only businesses without a website
+            <input type="checkbox" name="noWebsite" className="rounded" />{' '}
+            {source === 'openstreetmap' ? 'Only businesses with no website listed on the map' : 'Only businesses without a website'}
           </label>
+          {source === 'openstreetmap' && (
+            <p className="text-xs text-slate-500 sm:col-span-3">
+              OpenStreetMap often has no website on record even when a business has one, so &quot;Not listed&quot; means unknown. Google Maps is reliable for this.
+            </p>
+          )}
           {busy === 'search' && source === 'openstreetmap' && (
             <p className="text-xs text-slate-500 sm:col-span-3">The free OpenStreetMap servers can take up to a minute…</p>
           )}
@@ -171,7 +179,9 @@ export default function DiscoveryPage() {
                         ) : '—'}
                       </td>
                       <td className="max-w-[200px] truncate px-3 py-3">
-                        {p.website ? <a href={p.website} target="_blank" rel="noreferrer" className="text-brand-600">{p.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a> : <span className="text-slate-400">No website</span>}
+                        {p.website ? <a href={p.website} target="_blank" rel="noreferrer" className="text-brand-600">{p.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a> : p.websiteUnknown || resultSource === 'openstreetmap'
+                          ? <span className="text-slate-400" title="OpenStreetMap has no website on record for this business. It may still have one.">Not listed</span>
+                          : <span className="text-slate-400">No website</span>}
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex flex-wrap gap-1">
@@ -195,7 +205,7 @@ export default function DiscoveryPage() {
             <p className="border-t border-slate-100 px-5 py-2 text-xs text-slate-400">
               Data ©{' '}
               <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap contributors</a>
-              , ODbL. OpenStreetMap has no ratings, so rating signals don&apos;t apply.
+              , ODbL. OpenStreetMap has no ratings, so rating signals don&apos;t apply. A website shown as &quot;Not listed&quot; is missing from the map data, which doesn&apos;t mean the business has none.
             </p>
           )}
         </Card>
@@ -223,6 +233,8 @@ export default function DiscoveryPage() {
         )}
         <p className="border-t border-slate-100 px-5 py-2 text-xs text-slate-400">Search results are kept for 30 days (Google&apos;s terms require this for Google results).</p>
       </Card>
+
+      <MetaLeadsCard />
     </>
   );
 }

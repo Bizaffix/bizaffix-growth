@@ -8,6 +8,7 @@ import { SequencesService } from '../outreach/sequences.service';
 import { outreachConfig } from '../outreach/outreach.config';
 import { nextDailyRun } from './autopilot.schedule';
 import { NotificationsService } from '../notifications/notifications.service';
+import { WebhooksService } from '../webhooks/webhooks.service';
 
 export const RuleSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -42,6 +43,7 @@ export class AutopilotService {
     private readonly discovery: DiscoveryService,
     private readonly sequences: SequencesService,
     private readonly notifications: NotificationsService,
+    private readonly webhooks: WebhooksService,
   ) {}
 
   /* ---------------- Rules ---------------- */
@@ -171,6 +173,10 @@ export class AutopilotService {
         return { found: search.results.length, new: fresh.length, imported };
       });
       await this.prisma.autopilotRule.update({ where: { id }, data: { lastRunAt: startedAt, lastResult: { ok: true, ...summary } } });
+      await this.webhooks.emit(rule.organizationId, 'autopilot.run_completed', {
+        rule: { id: rule.id, name: rule.name, query: rule.query, location: rule.location, source: rule.source },
+        ...summary,
+      });
       if (summary.imported > 0) {
         await this.notifications.notify({
           organizationId: rule.organizationId,

@@ -56,3 +56,18 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
 
 /** SWR fetcher */
 export const fetcher = <T,>(path: string) => api<T>(path);
+
+/** Downloads a file from the API (the browser cannot send the login token on a plain link). */
+export async function download(path: string, filename: string) {
+  const token = getToken();
+  const res = await fetch(`${API_URL}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new ApiError(`Download failed (${res.status})`, res.status, null);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
