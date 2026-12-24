@@ -74,6 +74,39 @@ export interface SiteSession {
   durationMs: number;
 }
 
+/** Everything one visitor did in the period (API: /tracking/visitors). */
+export interface SiteVisitor {
+  /** Opaque id; the first characters are shown so visitors can be told apart. */
+  id: string;
+  anonymous: boolean;
+  isReturning: boolean;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  visits: number;
+  pageviews: number;
+  durationMs: number;
+  country: string | null;
+  city: string | null;
+  device: string;
+  browser: string | null;
+  os: string | null;
+  source: string;
+  referrerHost: string | null;
+  utmSource: string | null;
+  utmMedium: string | null;
+  utmCampaign: string | null;
+  landingPath: string;
+  exitPath: string;
+  clicks: number;
+  formSubmits: number;
+  conversions: number;
+  errors: number;
+  pages: string[];
+  conversionNames: string[];
+  /** Newest first, at most 20. */
+  sessions: Pick<SiteSession, 'id' | 'startedAt' | 'landingPath' | 'exitPath' | 'pageviewCount' | 'durationMs' | 'source' | 'referrerHost' | 'utmSource' | 'utmCampaign'>[];
+}
+
 export interface SiteEvent {
   id: string;
   type: string;

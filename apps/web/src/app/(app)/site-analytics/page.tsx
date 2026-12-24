@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
-import { Download } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download } from 'lucide-react';
 import { ApiError, apiDownload, fetcher } from '@/lib/api';
 import { Badge, Button, Card, EmptyState, ErrorText, Input, PageHeader, Select, Spinner } from '@/components/ui';
 import { BarList, DailyLineChart } from '@/components/charts';
@@ -23,9 +23,10 @@ import {
   type SiteError,
   type SiteReport,
   type SiteSession,
+  type SiteVisitor,
 } from '@/lib/site-analytics';
 
-const TABS = ['Pages', 'Clicks', 'Sources', 'Locations', 'Devices', 'Conversions', 'Errors', 'Sessions'] as const;
+const TABS = ['Visitors', 'Pages', 'Clicks', 'Sources', 'Locations', 'Devices', 'Conversions', 'Errors', 'Sessions'] as const;
 type Tab = (typeof TABS)[number];
 
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -106,11 +107,148 @@ function Panel({ title, note, onExport, children }: { title: string; note?: stri
   );
 }
 
+/* ---------------- Visitors: one row per person ---------------- */
+
+const visitorKind = (v: { anonymous: boolean; isReturning: boolean }) =>
+  v.anonymous ? { label: 'Anonymous', tone: 'bg-slate-100 text-slate-600' } : v.isReturning ? { label: 'Returning', tone: 'bg-sky-50 text-sky-700' } : { label: 'New', tone: 'bg-emerald-50 text-emerald-700' };
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs uppercase tracking-wide text-slate-500">{label}</dt>
+      <dd className="mt-0.5 break-words text-slate-800">{children}</dd>
+    </div>
+  );
+}
+
+const VISITOR_HEADS: { head: string; right?: boolean }[] = [
+  { head: 'Visitor' },
+  { head: 'Last seen' },
+  { head: 'Location' },
+  { head: 'Device' },
+  { head: 'Came from' },
+  { head: 'First page' },
+  { head: 'Last page' },
+  { head: 'Visits', right: true },
+  { head: 'Page views', right: true },
+  { head: 'Time on site', right: true },
+  { head: 'Clicks', right: true },
+  { head: 'Conversions', right: true },
+  { head: 'Errors', right: true },
+];
+
+function VisitorsTable({ rows }: { rows: SiteVisitor[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (!rows.length) return <p className="px-5 py-10 text-center text-sm text-slate-500">No visitors in this period.</p>;
+  const num = 'whitespace-nowrap px-4 py-2.5 text-right align-top tabular-nums';
+  const cell = 'px-4 py-2.5 align-top';
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+            {VISITOR_HEADS.map((c) => (
+              <th key={c.head} scope="col" className={clsx('whitespace-nowrap px-4 py-2.5 font-medium', c.right && 'text-right')}>{c.head}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {rows.map((v) => {
+            const kind = visitorKind(v);
+            const isOpen = open === v.id;
+            return (
+              <Fragment key={v.id}>
+                <tr className={clsx('hover:bg-slate-50', isOpen && 'bg-slate-50')}>
+                  <td className={clsx(cell, 'whitespace-nowrap')}>
+                    <button onClick={() => setOpen(isOpen ? null : v.id)} aria-expanded={isOpen} className="flex items-center gap-1.5 font-medium text-slate-800 hover:text-brand-700">
+                      {isOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                      <span className="font-mono text-xs">{v.id.slice(0, 8)}</span>
+                      <Badge className={kind.tone}>{kind.label}</Badge>
+                    </button>
+                  </td>
+                  <td className={clsx(cell, 'whitespace-nowrap text-slate-500')}>{time(v.lastSeenAt)}</td>
+                  <td className={clsx(cell, 'whitespace-nowrap')}>{[v.city, countryName(v.country)].filter(Boolean).join(', ')}</td>
+                  <td className={clsx(cell, 'whitespace-nowrap')}>
+                    {cap(v.device)}
+                    <span className="block text-xs text-slate-500">{[v.browser, v.os].filter(Boolean).join(' on ') || 'Unknown browser'}</span>
+                  </td>
+                  <td className={clsx(cell, 'max-w-56 break-words')}>{sourceText(v)}</td>
+                  <td className={clsx(cell, 'max-w-48 break-words')}>{v.landingPath}</td>
+                  <td className={clsx(cell, 'max-w-48 break-words')}>{v.exitPath}</td>
+                  <td className={num}>{v.visits.toLocaleString()}</td>
+                  <td className={num}>{v.pageviews.toLocaleString()}</td>
+                  <td className={num}>{duration(v.durationMs)}</td>
+                  <td className={num}>{v.clicks.toLocaleString()}</td>
+                  <td className={clsx(num, v.conversions > 0 && 'font-medium text-emerald-700')}>{v.conversions.toLocaleString()}</td>
+                  <td className={clsx(num, v.errors > 0 && 'font-medium text-rose-700')}>{v.errors.toLocaleString()}</td>
+                </tr>
+                {isOpen && (
+                  <tr className="bg-slate-50">
+                    <td colSpan={VISITOR_HEADS.length} className="px-5 pb-5 pt-1">
+                      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                        <Fact label="First seen">{time(v.firstSeenAt)}</Fact>
+                        <Fact label="Last seen">{time(v.lastSeenAt)}</Fact>
+                        <Fact label="Location">{[v.city, countryName(v.country)].filter(Boolean).join(', ')}</Fact>
+                        <Fact label="Device">{[cap(v.device), v.browser, v.os].filter(Boolean).join(', ')}</Fact>
+                        <Fact label="Came from">{sourceText(v)}</Fact>
+                        <Fact label="Campaign">{v.utmSource ? [v.utmSource, v.utmMedium, v.utmCampaign].filter(Boolean).join(' / ') : 'None'}</Fact>
+                        <Fact label="Form submits">{v.formSubmits.toLocaleString()}</Fact>
+                        <Fact label="Conversions">{v.conversionNames.length ? v.conversionNames.map((n) => ACTION_LABELS[n] ?? n).join(', ') : 'None'}</Fact>
+                      </dl>
+                      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+                        <div>
+                          <h3 className="text-xs uppercase tracking-wide text-slate-500">Pages viewed ({v.pages.length})</h3>
+                          <ul className="mt-1.5 space-y-1 text-sm text-slate-800">
+                            {v.pages.slice(0, 30).map((p) => <li key={p} className="break-words">{p}</li>)}
+                            {v.pages.length > 30 && <li className="text-slate-500">and {v.pages.length - 30} more</li>}
+                            {!v.pages.length && <li className="text-slate-500">No page views recorded.</li>}
+                          </ul>
+                        </div>
+                        <div className="lg:col-span-2">
+                          <h3 className="text-xs uppercase tracking-wide text-slate-500">
+                            Visits ({v.visits.toLocaleString()}{v.visits > v.sessions.length ? `, newest ${v.sessions.length} shown` : ''})
+                          </h3>
+                          <ul className="mt-1.5 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white text-sm">
+                            {v.sessions.map((s) => (
+                              <li key={s.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2">
+                                <Link href={`/site-analytics/sessions/${s.id}`} className="whitespace-nowrap font-medium text-brand-600 hover:text-brand-700">{time(s.startedAt)}</Link>
+                                <span className="min-w-0 flex-1 break-words text-slate-800">{s.landingPath}{s.exitPath !== s.landingPath ? ` → ${s.exitPath}` : ''}</span>
+                                <span className="whitespace-nowrap text-xs text-slate-500">{sourceText(s)} · {s.pageviewCount} {s.pageviewCount === 1 ? 'page' : 'pages'} · {duration(s.durationMs)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Pager({ offset, total, onChange }: { offset: number; total: number; onChange: (offset: number) => void }) {
+  if (total <= 50) return null;
+  return (
+    <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
+      <span>{offset + 1}–{Math.min(offset + 50, total)} of {total.toLocaleString()}</span>
+      <div className="flex gap-2">
+        <Button variant="secondary" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - 50))}>Previous</Button>
+        <Button variant="secondary" disabled={offset + 50 >= total} onClick={() => onChange(offset + 50)}>Next</Button>
+      </div>
+    </div>
+  );
+}
+
 /* ---------------- Page ---------------- */
 
 export default function SiteAnalyticsPage() {
   const [filters, setFilters] = useState<Filters>({ from: daysAgo(6), to: daysAgo(0), country: '', device: '', browser: '', path: '' });
-  const [tab, setTab] = useState<Tab>('Pages');
+  const [tab, setTab] = useState<Tab>('Visitors');
   const [offset, setOffset] = useState(0);
   const [exportError, setExportError] = useState('');
 
@@ -130,6 +268,8 @@ export default function SiteAnalyticsPage() {
   const { data: live } = useSWR<LiveReport>(error ? null : '/tracking/live', fetcher, { refreshInterval: 15_000 });
   const { data: errors } = useSWR<{ total: number; items: SiteError[] }>(tab === 'Errors' ? `/tracking/errors?${query}` : null, fetcher);
   const { data: sessions } = useSWR<{ total: number; items: SiteSession[] }>(tab === 'Sessions' ? `/tracking/sessions?${query}&offset=${offset}` : null, fetcher, { keepPreviousData: true });
+
+  const { data: visitors } = useSWR<{ total: number; items: SiteVisitor[] }>(tab === 'Visitors' ? `/tracking/visitors?${query}&offset=${offset}` : null, fetcher, { keepPreviousData: true });
 
   const exportCsv = (dataset: string) => () => {
     setExportError('');
@@ -248,13 +388,30 @@ export default function SiteAnalyticsPage() {
                 key={name}
                 role="tab"
                 aria-selected={tab === name}
-                onClick={() => setTab(name)}
+                onClick={() => { setOffset(0); setTab(name); }}
                 className={clsx('-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm', tab === name ? 'border-brand-600 font-medium text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800')}
               >
                 {name}
               </button>
             ))}
           </div>
+
+          {tab === 'Visitors' && (
+            <Panel
+              title="Visitors"
+              note={visitors ? `${visitors.total.toLocaleString()} in this period, most recent first. Open a row for the pages they viewed and each of their visits.` : undefined}
+              onExport={exportCsv('visitors')}
+            >
+              {!visitors ? (
+                <div className="flex justify-center py-10"><Spinner /></div>
+              ) : (
+                <>
+                  <VisitorsTable rows={visitors.items} />
+                  <Pager offset={offset} total={visitors.total} onChange={setOffset} />
+                </>
+              )}
+            </Panel>
+          )}
 
           {tab === 'Pages' && (
             <Panel title="Pages" note="Entries: visits that started on the page. Exits: visits that ended on it." onExport={exportCsv('pages')}>
@@ -430,15 +587,7 @@ export default function SiteAnalyticsPage() {
                       { head: 'Duration', right: true, cell: (r) => duration(r.durationMs) },
                     ]}
                   />
-                  {sessions.total > 50 && (
-                    <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
-                      <span>{offset + 1}–{Math.min(offset + 50, sessions.total)} of {sessions.total.toLocaleString()}</span>
-                      <div className="flex gap-2">
-                        <Button variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</Button>
-                        <Button variant="secondary" disabled={offset + 50 >= sessions.total} onClick={() => setOffset(offset + 50)}>Next</Button>
-                      </div>
-                    </div>
-                  )}
+                  <Pager offset={offset} total={sessions.total} onChange={setOffset} />
                 </>
               )}
             </Panel>

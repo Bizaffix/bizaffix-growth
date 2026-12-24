@@ -31,7 +31,7 @@ export const FilterSchema = z.object({
 });
 export type Filters = z.infer<typeof FilterSchema>;
 
-export const DATASETS = ['pages', 'clicks', 'sources', 'campaigns', 'countries', 'cities', 'devices', 'browsers', 'systems', 'conversions', 'errors', 'sessions', 'events'] as const;
+export const DATASETS = ['pages', 'clicks', 'sources', 'campaigns', 'countries', 'cities', 'devices', 'browsers', 'systems', 'conversions', 'errors', 'sessions', 'visitors', 'events'] as const;
 export type Dataset = (typeof DATASETS)[number];
 
 /** How far a time zone is ahead of UTC at a given moment, in milliseconds. */
@@ -70,6 +70,36 @@ interface Scope {
   to: string;
   start: Date;
   end: Date;
+}
+
+interface VisitorRow {
+  id: string;
+  anonymous: boolean;
+  isReturning: boolean;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
+  visits: number;
+  pageviews: number;
+  durationMs: number;
+  country: string | null;
+  city: string | null;
+  device: string;
+  browser: string | null;
+  os: string | null;
+  source: string;
+  referrerHost: string | null;
+  utmSource: string | null;
+  utmMedium: string | null;
+  utmCampaign: string | null;
+  landingPath: string;
+  exitPath: string;
+  sessionIds: string[];
+  clicks: number;
+  formSubmits: number;
+  conversions: number;
+  errors: number;
+  pages: string[];
+  conversionNames: string[];
 }
 
 @Injectable()
@@ -293,6 +323,42 @@ export class TrackingService {
       FROM ${this.events(sc, ['conversion', 'form_submit'])} GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 200`);
   }
 
+  /**
+   * One row per visitor: everything their visits in the period add up to.
+   * A visitor is the long-lived visitor id, or for people who have not accepted cookies the daily anonymous id.
+   * The id sent to the dashboard is a hash, so the browser's own ids never leave the API.
+   */
+  private visitorRows(sc: Scope, take: number, offset: number) {
+    const first = (col: string) => Prisma.raw(`(array_agg(s."${col}" ORDER BY s."startedAt"))[1]`);
+    const last = (col: string) => Prisma.raw(`(array_agg(s."${col}" ORDER BY s."startedAt" DESC))[1]`);
+    return this.q<VisitorRow>(Prisma.sql`
+      WITH v AS (
+        SELECT md5(coalesce(s."visitorId", s."clientId")) AS id,
+          bool_and(s.anonymous) AS anonymous, bool_or(s."isReturning") AS "isReturning",
+          min(s."startedAt") AS "firstSeenAt", max(s."lastSeenAt") AS "lastSeenAt",
+          count(*)::int AS visits, sum(s."pageviewCount")::int AS pageviews, sum(s."durationMs")::float AS "durationMs",
+          ${last('country')} AS country, ${last('city')} AS city, ${last('device')} AS device, ${last('browser')} AS browser, ${last('os')} AS os,
+          ${first('source')} AS source, ${first('referrerHost')} AS "referrerHost",
+          ${first('utmSource')} AS "utmSource", ${first('utmMedium')} AS "utmMedium", ${first('utmCampaign')} AS "utmCampaign",
+          ${first('landingPath')} AS "landingPath", ${last('exitPath')} AS "exitPath",
+          array_agg(s.id ORDER BY s."startedAt" DESC) AS "sessionIds"
+        FROM ${this.sessions(sc)}
+        GROUP BY 1 ORDER BY max(s."lastSeenAt") DESC, 1 LIMIT ${take} OFFSET ${offset}),
+      ev AS (
+        SELECT v.id,
+          count(*) FILTER (WHERE e.type = 'click')::int AS clicks,
+          count(*) FILTER (WHERE e.type = 'form_submit')::int AS "formSubmits",
+          count(*) FILTER (WHERE e.type = 'conversion')::int AS conversions,
+          count(*) FILTER (WHERE e.type IN (${Prisma.join([...ERROR_TYPES])}))::int AS errors,
+          array_agg(DISTINCT e.path) FILTER (WHERE e.type = 'pageview') AS pages,
+          array_agg(DISTINCT coalesce(e.name, '(unnamed)')) FILTER (WHERE e.type = 'conversion') AS "conversionNames"
+        FROM v CROSS JOIN LATERAL unnest(v."sessionIds") AS sid JOIN "WebEvent" e ON e."sessionId" = sid
+        GROUP BY 1)
+      SELECT v.*, coalesce(ev.clicks, 0) AS clicks, coalesce(ev."formSubmits", 0) AS "formSubmits", coalesce(ev.conversions, 0) AS conversions,
+        coalesce(ev.errors, 0) AS errors, coalesce(ev.pages, '{}') AS pages, coalesce(ev."conversionNames", '{}') AS "conversionNames"
+      FROM v LEFT JOIN ev ON ev.id = v.id ORDER BY v."lastSeenAt" DESC, v.id`);
+  }
+
   private eventWhere(sc: Scope, types: readonly string[]): Prisma.WebEventWhereInput {
     const { f } = sc;
     return {
@@ -400,6 +466,25 @@ export class TrackingService {
     return { total, items };
   }
 
+  /** Visitors in the period, most recently seen first, each with their latest visits. */
+  async visitorList(org: string, f: Filters, offset: number) {
+    const sc = this.scope(org, f);
+    const [[{ total }], rows] = await Promise.all([
+      this.q<{ total: number }>(Prisma.sql`SELECT count(DISTINCT coalesce(s."visitorId", s."clientId"))::int AS total FROM ${this.sessions(sc)}`),
+      this.visitorRows(sc, 50, offset),
+    ]);
+    const shown = rows.flatMap((r) => r.sessionIds.slice(0, 20));
+    const sessions = shown.length
+      ? await this.prisma.webSession.findMany({
+          where: { organizationId: org, id: { in: shown } },
+          select: { id: true, startedAt: true, landingPath: true, exitPath: true, pageviewCount: true, durationMs: true, source: true, referrerHost: true, utmSource: true, utmCampaign: true },
+        })
+      : [];
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const items = rows.map(({ sessionIds, ...r }) => ({ ...r, sessions: sessionIds.slice(0, 20).flatMap((id) => byId.get(id) ?? []) }));
+    return { total, items };
+  }
+
   async session(org: string, id: string) {
     const session = await this.prisma.webSession.findFirst({
       where: { id, organizationId: org },
@@ -440,6 +525,13 @@ export class TrackingService {
       case 'sessions': {
         const rows = await this.prisma.webSession.findMany({ where: this.sessionWhereInput(sc), orderBy: { startedAt: 'desc' }, take: 20_000, omit: { organizationId: true, clientId: true } });
         return toCsv(rows, ['id', 'startedAt', 'lastSeenAt', 'durationMs', 'pageviewCount', 'landingPath', 'exitPath', 'source', 'referrerHost', 'utmSource', 'utmMedium', 'utmCampaign', 'utmTerm', 'utmContent', 'country', 'city', 'device', 'browser', 'os', 'isReturning', 'anonymous', 'visitorId']);
+      }
+      case 'visitors': {
+        const rows = await this.visitorRows(sc, 20_000, 0);
+        return toCsv(
+          rows.map((r) => ({ ...r, visitor: r.id.slice(0, 8), pages: r.pages.join(' | '), conversionNames: r.conversionNames.join(' | ') })),
+          ['visitor', 'firstSeenAt', 'lastSeenAt', 'visits', 'pageviews', 'durationMs', 'country', 'city', 'device', 'browser', 'os', 'source', 'referrerHost', 'utmSource', 'utmMedium', 'utmCampaign', 'landingPath', 'exitPath', 'clicks', 'formSubmits', 'conversions', 'conversionNames', 'errors', 'pages', 'isReturning', 'anonymous'],
+        );
       }
       case 'events': {
         const rows = await this.prisma.webEvent.findMany({

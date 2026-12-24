@@ -111,6 +111,12 @@ export class TrackingController {
     return this.tracking.sessionList(user.organizationId, f, offset);
   }
 
+  @Get('visitors')
+  visitors(@CurrentUser() user: AuthUser, @Query(new ZodPipe(ListSchema)) q: z.infer<typeof ListSchema>) {
+    const { offset, ...f } = q;
+    return this.tracking.visitorList(user.organizationId, f, offset);
+  }
+
   @Get('sessions/:id')
   session(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.tracking.session(user.organizationId, id);
