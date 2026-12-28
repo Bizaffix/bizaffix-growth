@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { LEAD_STAGES } from '@bizaffix/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '../generated/prisma/client';
@@ -6,6 +6,7 @@ import { domainOf, normalizeUrl } from '../common/url';
 import { AuthUser } from '../auth/decorators';
 import { CreateLeadInput, ListLeadsInput, UpdateLeadInput } from './leads.schemas';
 import { WebhooksService } from '../webhooks/webhooks.service';
+import { isOwnCompany, ownDomainsFromEnv, workEmailDomain } from './own-company';
 
 const leadListInclude = {
   company: { select: { id: true, name: true, domain: true, website: true, industry: true, country: true, city: true } },
@@ -81,6 +82,7 @@ export class LeadsService {
     const website = input.company.website ? normalizeUrl(input.company.website).origin : undefined;
     const domain = website ? domainOf(website) : null;
     const { sourceRef } = opts;
+    await this.assertNotOwnCompany(orgId, input.company);
 
     const created = await this.prisma.$transaction(async (tx) => {
       if (sourceRef) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${orgId}), hashtext(${sourceRef}))`;
@@ -134,6 +136,20 @@ export class LeadsService {
     });
     await this.webhooks.emitLead(orgId, 'lead.created', created.id, { source: input.source });
     return created;
+  }
+
+  /** The organization using the app is never its own lead, whichever way the lead arrives. */
+  private async assertNotOwnCompany(orgId: string, company: { name: string; website?: string }) {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { name: true, members: { where: { role: 'ADMIN' }, select: { user: { select: { email: true } } } } },
+    });
+    if (!org) return;
+    const adminDomains = org.members.map((m) => workEmailDomain(m.user.email)).filter((d): d is string => !!d);
+    const domains = [...new Set([...adminDomains, ...ownDomainsFromEnv()])];
+    if (isOwnCompany({ name: org.name, domains }, company)) {
+      throw new BadRequestException(`${company.name} is your own company, so it was not added as a lead.`);
+    }
   }
 
   /**
