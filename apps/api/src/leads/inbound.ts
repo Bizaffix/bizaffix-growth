@@ -2,6 +2,32 @@ import { z } from 'zod';
 import { FREE_MAIL } from '../meta-leads/meta-leads.utils';
 import { CreateLeadInput, CreateLeadSchema } from './leads.schemas';
 
+/** Stages a lead leaves for Interested when the person writes to us. Later stages stay as they are. */
+const PRE_INTEREST = ['DISCOVERED', 'QUALIFIED', 'OUTREACH'];
+
+/**
+ * What an enquiry changes on the open lead it joins. Only empty fields are filled: what a person
+ * typed in the app is never overwritten.
+ */
+export function repeatEnquiryChanges(
+  lead: { stage: string; interestedService: string | null },
+  contact: { name: string; phone: string | null; consentSource: string | null } | null,
+  input: CreateLeadInput,
+  consentSource?: string,
+) {
+  const form = input.contact;
+  return {
+    toInterested: PRE_INTEREST.includes(lead.stage),
+    interestedService: !lead.interestedService && input.interestedService ? input.interestedService : undefined,
+    contact: contact && {
+      ...(!contact.phone && form?.phone && { phone: form.phone }),
+      ...(!contact.consentSource && consentSource && { consentSource }),
+    },
+    /** A line for the timeline when the form's name is not the saved one. */
+    nameNote: contact && form && contact.name.trim().toLowerCase() !== form.name.trim().toLowerCase() ? `The contact is saved as ${contact.name}.` : undefined,
+  };
+}
+
 /**
  * Enquiries people send themselves: the website's contact forms and Bizaffix Compass. Unlike
  * POST /v1/leads they describe a person, not a company, so the company is worked out here.

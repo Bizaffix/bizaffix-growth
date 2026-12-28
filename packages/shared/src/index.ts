@@ -31,6 +31,29 @@ export const LEAD_STAGE_LABELS: Record<LeadStage, string> = {
 export const LEAD_PRIORITIES = ['HIGH', 'MEDIUM', 'LOW'] as const;
 export type LeadPriority = (typeof LEAD_PRIORITIES)[number];
 
+/** Where a lead came from, grouped for the CRM's Source column and filter. `sources` are the stored values. */
+export const LEAD_SOURCE_GROUPS = [
+  { key: 'website', label: 'Website contact form', sources: ['website'] },
+  { key: 'compass', label: 'Bizaffix Compass', sources: ['compass'] },
+  { key: 'meta', label: 'Facebook / Instagram lead form', sources: ['facebook_lead_ad', 'instagram_lead_ad'] },
+  { key: 'generation', label: 'Lead Generation', sources: ['google_maps', 'openstreetmap', 'npi_registry'] },
+  { key: 'audit', label: 'Website audit', sources: ['website_audit'] },
+  { key: 'manual', label: 'Manual', sources: ['manual'] },
+  { key: 'api', label: 'API', sources: ['api'] },
+] as const;
+export const LEAD_SOURCE_KEYS = LEAD_SOURCE_GROUPS.map((g) => g.key) as [LeadSourceKey, ...LeadSourceKey[]];
+export type LeadSourceKey = (typeof LEAD_SOURCE_GROUPS)[number]['key'];
+/** Sources where the person wrote to us themselves. */
+export const INBOUND_SOURCE_KEYS: readonly LeadSourceKey[] = ['website', 'compass', 'meta'];
+
+export function leadSourceGroup(source: string | null | undefined) {
+  return LEAD_SOURCE_GROUPS.find((g) => (g.sources as readonly string[]).includes(source ?? ''));
+}
+/** Plain name for a stored source; an unknown one is shown as it is, without underscores. */
+export function leadSourceLabel(source: string | null | undefined): string {
+  return leadSourceGroup(source)?.label ?? (source ? source.replace(/_/g, ' ') : '—');
+}
+
 export const ROLES = ['ADMIN', 'SALES', 'VIEWER'] as const;
 export type Role = (typeof ROLES)[number];
 

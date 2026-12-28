@@ -6,12 +6,20 @@ import { Suspense, useState } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
 import { Columns3, List, Plus } from 'lucide-react';
-import { LEAD_PRIORITIES, LEAD_STAGES, LEAD_STAGE_LABELS, type LeadStage } from '@bizaffix/shared';
+import { INBOUND_SOURCE_KEYS, LEAD_PRIORITIES, LEAD_SOURCE_GROUPS, LEAD_STAGES, LEAD_STAGE_LABELS, leadSourceGroup, leadSourceLabel, type LeadStage } from '@bizaffix/shared';
 import { api, fetcher } from '@/lib/api';
 import { money, timeAgo } from '@/lib/format';
 import type { Lead } from '@/lib/types';
-import { Button, Card, EmptyState, Input, PageHeader, PriorityBadge, Select, Spinner, StageBadge } from '@/components/ui';
+import { Badge, Button, Card, EmptyState, Input, PageHeader, PriorityBadge, Select, Spinner, StageBadge } from '@/components/ui';
 import { NewLeadDialog } from './new-lead-dialog';
+
+/** The latest enquiry's source, or else where the company first came from. Enquiries the person sent themselves stand out. */
+function SourceBadge({ lead }: { lead: Lead }) {
+  const source = lead.lastInboundSource ?? lead.company.source;
+  const group = leadSourceGroup(source);
+  const inbound = !!group && INBOUND_SOURCE_KEYS.includes(group.key);
+  return <Badge className={inbound ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}>{leadSourceLabel(source)}</Badge>;
+}
 
 interface LeadPage {
   items: Lead[];
@@ -25,9 +33,10 @@ function LeadsView() {
   const [q, setQ] = useState('');
   const [stage, setStage] = useState('');
   const [priority, setPriority] = useState('');
+  const [source, setSource] = useState('');
   const [showNew, setShowNew] = useState(params.get('new') === '1');
 
-  const qs = new URLSearchParams({ pageSize: '200', ...(q && { q }), ...(stage && { stage }), ...(priority && { priority }) });
+  const qs = new URLSearchParams({ pageSize: '200', ...(q && { q }), ...(stage && { stage }), ...(priority && { priority }), ...(source && { source }) });
   const { data, error, mutate } = useSWR<LeadPage>(`/leads?${qs}`, fetcher, { keepPreviousData: true });
 
   async function moveStage(lead: Lead, next: LeadStage) {
@@ -77,6 +86,10 @@ function LeadsView() {
           <option value="">All priorities</option>
           {LEAD_PRIORITIES.map((p) => <option key={p} value={p}>{p.toLowerCase()}</option>)}
         </Select>
+        <Select aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)} className="w-auto">
+          <option value="">All sources</option>
+          {LEAD_SOURCE_GROUPS.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+        </Select>
       </div>
 
       {error && <p className="text-rose-600">{error.message}</p>}
@@ -85,19 +98,20 @@ function LeadsView() {
       ) : data.items.length === 0 ? (
         <Card>
           <EmptyState
-            title="No leads yet"
-            description="Add a lead manually, or audit a website and convert it into a lead."
+            title={q || stage || priority || source ? 'No leads match these filters' : 'No leads yet'}
+            description={q || stage || priority || source ? 'Change or clear the search and filters to see more leads.' : 'Add a lead manually, or audit a website and convert it into a lead.'}
             action={<Button onClick={() => setShowNew(true)}><Plus size={16} /> New lead</Button>}
           />
         </Card>
       ) : view === 'table' ? (
         <Card className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-sm">
+          <table className="w-full min-w-[900px] text-sm">
             <thead className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-5 py-3 font-medium">Company</th>
                 <th className="px-3 py-3 font-medium">Stage</th>
                 <th className="px-3 py-3 font-medium">Priority</th>
+                <th className="px-3 py-3 font-medium">Source</th>
                 <th className="px-3 py-3 font-medium">Industry</th>
                 <th className="px-3 py-3 font-medium">Location</th>
                 <th className="px-3 py-3 text-right font-medium">Value</th>
@@ -113,6 +127,7 @@ function LeadsView() {
                   </td>
                   <td className="px-3 py-3"><StageBadge stage={l.stage} /></td>
                   <td className="px-3 py-3"><PriorityBadge priority={l.priority} /></td>
+                  <td className="px-3 py-3"><SourceBadge lead={l} /></td>
                   <td className="px-3 py-3 text-slate-600">{l.company.industry ?? '—'}</td>
                   <td className="px-3 py-3 text-slate-600">{[l.company.city, l.company.country].filter(Boolean).join(', ') || '—'}</td>
                   <td className="px-3 py-3 text-right tabular-nums">{money(l.dealValue, l.currency)}</td>
@@ -139,6 +154,7 @@ function LeadsView() {
                     <div key={l.id} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
                       <Link href={`/leads/${l.id}`} className="block font-medium hover:text-brand-600">{l.company.name}</Link>
                       <p className="text-xs text-slate-500">{l.company.industry ?? l.company.domain ?? ''}</p>
+                      <div className="mt-2"><SourceBadge lead={l} /></div>
                       <div className="mt-2 flex items-center justify-between">
                         <PriorityBadge priority={l.priority} />
                         <span className="text-xs tabular-nums text-slate-600">{money(l.dealValue, l.currency)}</span>

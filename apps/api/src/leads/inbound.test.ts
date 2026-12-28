@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CompassLeadSchema, InboundLeadSchema, compassToInbound, inboundToLead } from './inbound';
+import { CompassLeadSchema, InboundLeadSchema, compassToInbound, inboundToLead, repeatEnquiryChanges } from './inbound';
 
 test('a work email gives the company its website; the form page and message go in the notes', () => {
   const lead = inboundToLead(InboundLeadSchema.parse({ name: 'Ada Shah', email: 'Ada@Acme.io', company: 'Acme', phone: '+1 555 0100', message: 'We need an app.', page: '/contact' }));
@@ -40,4 +40,29 @@ test('a Compass lead keeps its summary and recommended services, and drops the t
   assert.equal(lead.interestedService, 'Product design, Compliance');
   assert.equal(lead.company.website, 'clinic.org');
   assert.equal(lead.notes, 'Bizaffix Compass.\nWebsite clinic.org is assumed from the email address.\nNeed: A patient portal.\nRecommended: Product design, Compliance\nFrom Bizaffix Compass.');
+});
+
+const form = (extra: object = {}) => inboundToLead(InboundLeadSchema.parse({ name: 'Umar Sohail', email: 'umar@gmail.com', phone: '+92 300 0000000', service: 'Product design', source: 'compass', ...extra }));
+
+test('someone who writes again moves an early-stage lead to Interested and fills the empty fields', () => {
+  const c = repeatEnquiryChanges({ stage: 'OUTREACH', interestedService: null }, { name: 'Umer', phone: null, consentSource: null }, form(), 'Wrote to us');
+  assert.equal(c.toInterested, true);
+  assert.equal(c.interestedService, 'Product design');
+  assert.deepEqual(c.contact, { phone: '+92 300 0000000', consentSource: 'Wrote to us' });
+  assert.equal(c.nameNote, 'The contact is saved as Umer.');
+});
+
+test('a repeat enquiry never overwrites saved details or moves a later stage back', () => {
+  const c = repeatEnquiryChanges({ stage: 'PROPOSAL', interestedService: 'Hardware' }, { name: 'umar sohail', phone: '111', consentSource: 'Earlier' }, form(), 'Wrote to us');
+  assert.equal(c.toInterested, false);
+  assert.equal(c.interestedService, undefined);
+  assert.deepEqual(c.contact, {});
+  assert.equal(c.nameNote, undefined);
+});
+
+test('a colleague who joins a company lead has no saved contact to update', () => {
+  const c = repeatEnquiryChanges({ stage: 'DISCOVERED', interestedService: null }, null, form());
+  assert.equal(c.toInterested, true);
+  assert.equal(c.contact, null);
+  assert.equal(c.nameNote, undefined);
 });

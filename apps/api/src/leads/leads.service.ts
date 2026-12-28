@@ -1,17 +1,24 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { LEAD_STAGES } from '@bizaffix/shared';
+import { LEAD_SOURCE_GROUPS, LEAD_STAGES } from '@bizaffix/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '../generated/prisma/client';
 import { domainOf, normalizeUrl } from '../common/url';
 import { AuthUser } from '../auth/decorators';
 import { CreateLeadInput, ListLeadsInput, UpdateLeadInput } from './leads.schemas';
+import { repeatEnquiryChanges } from './inbound';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { isOwnCompany, ownDomainsFromEnv, workEmailDomain } from './own-company';
 
 const leadListInclude = {
-  company: { select: { id: true, name: true, domain: true, website: true, industry: true, country: true, city: true } },
+  company: { select: { id: true, name: true, domain: true, website: true, industry: true, country: true, city: true, source: true } },
   owner: { select: { id: true, name: true } },
 } satisfies Prisma.LeadInclude;
+
+/** A lead's source is its latest enquiry's, or else where its company first came from. */
+function sourceFilter(key: NonNullable<ListLeadsInput['source']>): Prisma.LeadWhereInput[] {
+  const sources = [...LEAD_SOURCE_GROUPS.find((g) => g.key === key)!.sources];
+  return [{ lastInboundSource: { in: sources } }, { lastInboundSource: null, company: { source: { in: sources } } }];
+}
 
 @Injectable()
 export class LeadsService {
@@ -25,6 +32,7 @@ export class LeadsService {
       organizationId: orgId,
       ...(q.stage && { stage: q.stage }),
       ...(q.priority && { priority: q.priority }),
+      ...(q.source && { OR: sourceFilter(q.source) }),
       ...(q.q && {
         company: {
           OR: [
@@ -154,22 +162,28 @@ export class LeadsService {
 
   /**
    * For enquiries people send themselves (website forms, Compass): someone who writes again joins
-   * their open lead, with a note, instead of failing or making a second lead.
+   * their open lead instead of failing or making a second lead. That lead moves to the top of the
+   * CRM (updatedAt), becomes Interested if it was at an earlier stage, shows the enquiry's source,
+   * and has its empty phone and "interested in" filled from the form.
    */
   async createOrMerge(user: AuthUser, input: CreateLeadInput, opts: { consentSource?: string; label?: string } = {}): Promise<{ leadId: string; merged: boolean }> {
     const orgId = user.organizationId;
     const open = { stage: { notIn: ['WON', 'LOST'] } } satisfies Prisma.LeadWhereInput;
     const email = input.contact?.email;
     const consent = opts.consentSource ? { consentSource: opts.consentSource } : {};
+    const inbound = { lastInboundSource: input.source, lastInboundAt: new Date() };
     let leadId: string | undefined;
     let newContact = false;
+    let contact: { id: string; name: string; phone: string | null; consentSource: string | null } | null = null;
 
     if (email) {
       const known = await this.prisma.contact.findFirst({
         where: { organizationId: orgId, email: { equals: email, mode: 'insensitive' }, company: { leads: { some: open } } },
-        select: { company: { select: { leads: { where: open, orderBy: { createdAt: 'desc' }, take: 1, select: { id: true } } } } },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, name: true, phone: true, consentSource: true, company: { select: { leads: { where: open, orderBy: { createdAt: 'desc' }, take: 1, select: { id: true } } } } },
       });
       leadId = known?.company.leads[0]?.id;
+      if (leadId) contact = known;
     }
     if (!leadId) {
       try {
@@ -177,6 +191,7 @@ export class LeadsService {
         if (email && opts.consentSource) {
           await this.prisma.contact.updateMany({ where: { companyId: lead.companyId, email, consentSource: null }, data: consent });
         }
+        await this.prisma.lead.update({ where: { id: lead.id }, data: inbound });
         return { leadId: lead.id, merged: false };
       } catch (e) {
         // create() refuses a second open lead for the same company website: a colleague joins that lead.
@@ -186,14 +201,39 @@ export class LeadsService {
       }
     }
 
-    const lead = await this.prisma.lead.findUniqueOrThrow({ where: { id: leadId }, select: { companyId: true } });
+    const lead = await this.prisma.lead.findUniqueOrThrow({ where: { id: leadId }, select: { companyId: true, stage: true, interestedService: true } });
     if (newContact && input.contact) {
       await this.prisma.contact.create({ data: { ...input.contact, ...consent, organizationId: orgId, companyId: lead.companyId } });
     }
-    const who = input.contact?.name ?? input.company.name;
-    await this.prisma.activity.create({
-      data: { organizationId: orgId, leadId, type: 'NOTE', content: `${who} wrote again (${opts.label ?? input.source}).${input.notes ? `\n${input.notes}` : ''}`, actorType: 'SYSTEM', actorId: input.source },
+    const label = opts.label ?? input.source;
+    const changes = repeatEnquiryChanges(lead, contact, input, opts.consentSource);
+    if (contact && changes.contact && Object.keys(changes.contact).length) {
+      await this.prisma.contact.update({ where: { id: contact.id }, data: changes.contact });
+    }
+    // Also sets updatedAt, which is what the CRM list is sorted by.
+    await this.prisma.lead.update({
+      where: { id: leadId },
+      data: { ...inbound, ...(changes.toInterested && { stage: 'INTERESTED' }), ...(changes.interestedService && { interestedService: changes.interestedService }) },
     });
+    const who = input.contact?.name ?? input.company.name;
+    const lines = [`${who} wrote again (${label}).`, changes.nameNote, input.notes].filter(Boolean);
+    await this.prisma.activity.create({
+      data: { organizationId: orgId, leadId, type: 'NOTE', content: lines.join('\n'), actorType: 'SYSTEM', actorId: input.source },
+    });
+    if (changes.toInterested) {
+      await this.prisma.activity.create({
+        data: {
+          organizationId: orgId,
+          leadId,
+          type: 'STAGE_CHANGE',
+          content: `Stage changed from ${lead.stage} to INTERESTED (wrote to us through ${label})`,
+          meta: { from: lead.stage, to: 'INTERESTED' },
+          actorType: 'SYSTEM',
+          actorId: input.source,
+        },
+      });
+      await this.webhooks.emitLead(orgId, 'lead.stage_changed', leadId, { from: lead.stage, to: 'INTERESTED', by: input.source });
+    }
     return { leadId, merged: true };
   }
 

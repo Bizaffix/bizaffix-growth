@@ -31,6 +31,8 @@ export interface CompanySummary {
   industry: string | null;
   country: string | null;
   city: string | null;
+  /** Where the company first came from: manual, google_maps, website... */
+  source: string;
 }
 
 export interface Lead {
@@ -42,6 +44,9 @@ export interface Lead {
   currency: string;
   interestedService: string | null;
   notes: string | null;
+  /** Source and time of the latest enquiry the person sent themselves (website, compass). */
+  lastInboundSource: string | null;
+  lastInboundAt: string | null;
   createdAt: string;
   updatedAt: string;
   company: CompanySummary;

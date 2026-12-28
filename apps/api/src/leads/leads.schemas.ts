@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LEAD_PRIORITIES, LEAD_STAGES } from '@bizaffix/shared';
+import { LEAD_PRIORITIES, LEAD_SOURCE_KEYS, LEAD_STAGES } from '@bizaffix/shared';
 
 const optionalText = z.string().trim().max(500).optional().or(z.literal('').transform(() => undefined));
 
@@ -45,6 +45,8 @@ export type UpdateLeadInput = z.infer<typeof UpdateLeadSchema>;
 export const ListLeadsSchema = z.object({
   stage: z.enum(LEAD_STAGES).optional(),
   priority: z.enum(LEAD_PRIORITIES).optional(),
+  /** A source group from LEAD_SOURCE_GROUPS, e.g. compass. */
+  source: z.enum(LEAD_SOURCE_KEYS).optional(),
   q: z.string().max(200).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
