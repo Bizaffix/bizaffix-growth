@@ -16,6 +16,13 @@ export function timeAgo(iso: string) {
 }
 
 /** "in 3d", "in 5h", "in 12m" for a future time. */
+/** When a scheduled message goes out, in the viewer's own time: "in a few minutes" or "Tue, 29 Dec, 09:00 AM". */
+export function sendTime(iso: string) {
+  const at = new Date(iso);
+  if (at.getTime() - Date.now() < 5 * 60_000) return 'in a few minutes';
+  return at.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
 export function timeUntil(iso: string) {
   const s = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
   if (s < 60) return 'now';

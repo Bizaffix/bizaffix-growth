@@ -232,6 +232,10 @@ export interface OutreachMessage {
   body: string;
   generatedBy: string | null;
   scheduledAt: string | null;
+  /** For a scheduled message: when it is expected to go out. Null while it is on hold. */
+  expectedSendAt: string | null;
+  /** For a scheduled message: why it will not send until something changes. */
+  holdReason: string | null;
   sentAt: string | null;
   openedAt: string | null;
   openCount: number;

@@ -397,10 +397,16 @@ export class OutreachEngine {
   async edit(user: AuthUser, id: string, patch: { subject?: string; body?: string }) {
     const m = await this.ownMessage(user, id);
     if (!['PENDING_APPROVAL', 'QUEUED'].includes(m.status)) throw new BadRequestException('Only messages that are not sent yet can be edited');
-    return this.prisma.outreachMessage.update({
-      where: { id },
+    // Only while it is still waiting: the sender may have picked it up since it was read.
+    const { count } = await this.prisma.outreachMessage.updateMany({
+      where: { id, status: { in: ['PENDING_APPROVAL', 'QUEUED'] } },
       data: { subject: patch.subject ?? m.subject, body: patch.body ?? m.body, generatedBy: 'manual' },
     });
+    if (!count) throw new BadRequestException('This message is already being sent, so it can no longer be edited');
+    if (m.status === 'QUEUED' && m.leadId) {
+      await this.activity(m.organizationId, m.leadId, 'OUTREACH_EDITED', `Scheduled message to ${m.address} edited before sending.`, 'USER', user.userId);
+    }
+    return this.prisma.outreachMessage.findUniqueOrThrow({ where: { id } });
   }
 
   async approve(user: AuthUser, id: string, patch: { subject?: string; body?: string }) {

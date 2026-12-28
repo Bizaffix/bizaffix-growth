@@ -12,7 +12,7 @@ import {
   textToHtml,
   toE164,
 } from './outreach.utils';
-import { inSendingWindow, parseDays, parseHours } from './outreach.config';
+import { forecastSend, inSendingWindow, nextSendAt, parseDays, parseHours } from './outreach.config';
 
 process.env.JWT_SECRET ??= 'test-secret-for-outreach-tokens';
 
@@ -77,6 +77,39 @@ test('toE164 needs a country code', () => {
 
 test('extractMessageIds finds ids in a bounce report', () => {
   assert.deepEqual(extractMessageIds('Message-ID: <abc.1@bizaffix.com>\nIn-Reply-To: <x@y.z> <abc.1@bizaffix.com>'), ['<abc.1@bizaffix.com>', '<x@y.z>']);
+});
+
+test('the next send time is now inside the window, otherwise when it next opens', () => {
+  const pk = { sendHours: parseHours('9-17'), sendDays: parseDays('1-5'), timezone: 'Asia/Karachi' }; // UTC+5
+  const inside = new Date('2026-12-28T05:30:00Z'); // Monday 10:30 in Karachi
+  assert.equal(nextSendAt(pk, inside), inside);
+  // Monday 21:43 in Karachi -> Tuesday 09:00 in Karachi
+  assert.equal(nextSendAt(pk, new Date('2026-12-28T16:43:00Z'))?.toISOString(), '2026-12-29T04:00:00.000Z');
+  // Friday 18:00 in Karachi -> Monday 09:00 in Karachi
+  assert.equal(nextSendAt(pk, new Date('2027-01-01T13:00:00Z'))?.toISOString(), '2027-01-04T04:00:00.000Z');
+  // A half-hour timezone: 09:00 in Kolkata is 03:30 UTC
+  assert.equal(nextSendAt({ ...pk, timezone: 'Asia/Kolkata' }, new Date('2026-12-28T16:43:00Z'))?.toISOString(), '2026-12-29T03:30:00.000Z');
+});
+
+test('a scheduled message is forecast by the rules the sender follows', () => {
+  const smtp = { host: 'smtp.example.com', port: 587, secure: false, user: 'u', pass: 'p' };
+  const cfg = { sendHours: parseHours('9-17'), sendDays: parseDays('1-5'), timezone: 'Asia/Karachi', smtp, whatsapp: null };
+  const night = new Date('2026-12-28T16:43:00Z'); // Monday 21:43 in Karachi
+  const running = { status: 'ACTIVE', sequence: { status: 'ACTIVE' } };
+  const m = { direction: 'OUTBOUND', status: 'QUEUED', kind: 'sequence', channel: 'EMAIL', scheduledAt: new Date('2026-12-28T16:41:00Z'), enrollment: running };
+
+  assert.equal(forecastSend(cfg, m, night).expectedSendAt?.toISOString(), '2026-12-29T04:00:00.000Z');
+  // An answer to a lead goes right away, whatever the hours.
+  assert.equal(forecastSend(cfg, { ...m, kind: 'reply', enrollment: null }, night).expectedSendAt, night);
+  // A retry set for later waits for its own time, then for the window.
+  assert.equal(forecastSend(cfg, { ...m, scheduledAt: new Date('2026-12-29T05:10:00Z') }, night).expectedSendAt?.toISOString(), '2026-12-29T05:10:00.000Z');
+  // Not waiting to send: nothing to forecast.
+  assert.deepEqual(forecastSend(cfg, { ...m, status: 'SENT' }, night), { expectedSendAt: null, holdReason: null });
+  // On hold.
+  assert.deepEqual(forecastSend({ ...cfg, smtp: null }, m, night), { expectedSendAt: null, holdReason: 'Email sending is not set up yet' });
+  assert.deepEqual(forecastSend(cfg, { ...m, channel: 'WHATSAPP' }, night), { expectedSendAt: null, holdReason: 'WhatsApp is not set up yet' });
+  assert.deepEqual(forecastSend(cfg, { ...m, enrollment: { status: 'PAUSED', sequence: { status: 'ACTIVE' } } }, night), { expectedSendAt: null, holdReason: 'The sequence is paused for this lead' });
+  assert.deepEqual(forecastSend(cfg, { ...m, enrollment: { status: 'ACTIVE', sequence: { status: 'DRAFT' } } }, night), { expectedSendAt: null, holdReason: 'The sequence is still a draft. Activate it to send' });
 });
 
 test('sending window respects hours, weekdays and timezone', () => {
