@@ -70,7 +70,7 @@ export interface MappedMetaLead {
 }
 
 /** Mailbox providers: an address here says nothing about the person's company website. */
-const FREE_MAIL = new Set([
+export const FREE_MAIL = new Set([
   'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'hotmail.com', 'hotmail.co.uk', 'outlook.com', 'live.com', 'msn.com',
   'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.net', 'mail.com', 'zoho.com', 'yandex.com', 'yandex.ru',
   'qq.com', '163.com', 'rediffmail.com', 'facebook.com', 'privaterelay.appleid.com',

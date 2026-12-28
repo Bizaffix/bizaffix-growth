@@ -136,6 +136,51 @@ export class LeadsService {
     return created;
   }
 
+  /**
+   * For enquiries people send themselves (website forms, Compass): someone who writes again joins
+   * their open lead, with a note, instead of failing or making a second lead.
+   */
+  async createOrMerge(user: AuthUser, input: CreateLeadInput, opts: { consentSource?: string; label?: string } = {}): Promise<{ leadId: string; merged: boolean }> {
+    const orgId = user.organizationId;
+    const open = { stage: { notIn: ['WON', 'LOST'] } } satisfies Prisma.LeadWhereInput;
+    const email = input.contact?.email;
+    const consent = opts.consentSource ? { consentSource: opts.consentSource } : {};
+    let leadId: string | undefined;
+    let newContact = false;
+
+    if (email) {
+      const known = await this.prisma.contact.findFirst({
+        where: { organizationId: orgId, email: { equals: email, mode: 'insensitive' }, company: { leads: { some: open } } },
+        select: { company: { select: { leads: { where: open, orderBy: { createdAt: 'desc' }, take: 1, select: { id: true } } } } },
+      });
+      leadId = known?.company.leads[0]?.id;
+    }
+    if (!leadId) {
+      try {
+        const lead = await this.create(user, input);
+        if (email && opts.consentSource) {
+          await this.prisma.contact.updateMany({ where: { companyId: lead.companyId, email, consentSource: null }, data: consent });
+        }
+        return { leadId: lead.id, merged: false };
+      } catch (e) {
+        // create() refuses a second open lead for the same company website: a colleague joins that lead.
+        leadId = e instanceof ConflictException ? (e.getResponse() as { leadId?: string }).leadId : undefined;
+        if (!leadId) throw e;
+        newContact = true;
+      }
+    }
+
+    const lead = await this.prisma.lead.findUniqueOrThrow({ where: { id: leadId }, select: { companyId: true } });
+    if (newContact && input.contact) {
+      await this.prisma.contact.create({ data: { ...input.contact, ...consent, organizationId: orgId, companyId: lead.companyId } });
+    }
+    const who = input.contact?.name ?? input.company.name;
+    await this.prisma.activity.create({
+      data: { organizationId: orgId, leadId, type: 'NOTE', content: `${who} wrote again (${opts.label ?? input.source}).${input.notes ? `\n${input.notes}` : ''}`, actorType: 'SYSTEM', actorId: input.source },
+    });
+    return { leadId, merged: true };
+  }
+
   async update(user: AuthUser, id: string, input: UpdateLeadInput) {
     const existing = await this.prisma.lead.findFirst({ where: { id, organizationId: user.organizationId } });
     if (!existing) throw new NotFoundException('Lead not found');

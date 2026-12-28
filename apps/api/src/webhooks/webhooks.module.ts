@@ -12,6 +12,8 @@ import { LeadsService } from '../leads/leads.service';
 import { IntelModule } from '../intel/intel.module';
 import { IntelService } from '../intel/intel.service';
 import { CreateLeadSchema } from '../leads/leads.schemas';
+import { CompassLeadSchema, InboundLead, InboundLeadSchema, compassToInbound, inboundToLead, sourceLabel } from '../leads/inbound';
+import { NotificationsService } from '../notifications/notifications.service';
 import { bookingConfig } from '../booking/booking.utils';
 import { WEBHOOKS_QUEUE, WebhooksService } from './webhooks.service';
 
@@ -163,6 +165,7 @@ export class PublicApiController {
     private readonly leads: LeadsService,
     private readonly intel: IntelService,
     private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Connection test for n8n credentials. */
@@ -185,6 +188,44 @@ export class PublicApiController {
         : { kind: 'qualify', organizationId: user.organizationId, leadId: lead.id },
     );
     return { id: lead.id, stage: lead.stage, company: lead.company.name, url: `${bookingConfig().publicWebUrl}/leads/${lead.id}` };
+  }
+
+  /** An enquiry from the website's contact forms. The same person or company writing again joins their open lead. */
+  @Post('inbound/form')
+  async inboundForm(@Body(new ZodPipe(InboundLeadSchema)) body: InboundLead, @Headers('x-api-key') key?: string, @Headers('authorization') auth?: string) {
+    return this.inbound(await this.keys.authenticate(key ?? auth), body);
+  }
+
+  /** The Compass service's lead webhook (its LEAD_WEBHOOK_URL). It can't send headers, so the API key may be in the address: ?key=biz_... */
+  @Post('inbound/compass')
+  async inboundCompass(
+    @Body(new ZodPipe(CompassLeadSchema)) body: z.infer<typeof CompassLeadSchema>,
+    @Query('key') queryKey?: string,
+    @Headers('x-api-key') key?: string,
+    @Headers('authorization') auth?: string,
+  ) {
+    return this.inbound(await this.keys.authenticate(key ?? auth ?? queryKey), compassToInbound(body));
+  }
+
+  private async inbound(user: AuthUser, body: InboundLead) {
+    const input = inboundToLead(body);
+    const label = sourceLabel(body.source);
+    const { leadId, merged } = await this.leads.createOrMerge(user, input, { label, consentSource: `Wrote to us through ${label} on ${new Date().toISOString().slice(0, 10)}` });
+    if (!merged) {
+      await this.intel.enqueue(
+        input.company.website
+          ? { kind: 'research', organizationId: user.organizationId, leadId, thenQualify: true }
+          : { kind: 'qualify', organizationId: user.organizationId, leadId },
+      );
+    }
+    await this.notifications.notify({
+      organizationId: user.organizationId,
+      type: 'autopilot',
+      title: merged ? `${label}: ${body.name} wrote again` : `New lead from ${label}: ${input.company.name}`,
+      body: merged ? `${body.name} wrote again; it was added to their existing lead.` : `${body.name} (${input.contact?.email}) got in touch. The agents are researching and scoring it.`,
+      url: `/leads/${leadId}`,
+    });
+    return { id: leadId, merged, url: `${bookingConfig().publicWebUrl}/leads/${leadId}` };
   }
 
   /** List leads, e.g. for an n8n schedule ("leads updated since the last run"). */
