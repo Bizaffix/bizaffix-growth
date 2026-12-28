@@ -5,6 +5,7 @@ import type { Channel, SequenceStatus } from '../generated/prisma/client';
 import { AuthUser } from '../auth/decorators';
 import { OutreachEngine } from './engine.service';
 import { normalizeEmail, toE164 } from './outreach.utils';
+import { forecastSend, outreachConfig } from './outreach.config';
 import { EnrollInput, SequenceInput } from './outreach.schemas';
 import { z } from 'zod';
 import { ContactPrefsSchema, ListEnrollmentsSchema, ListMessagesSchema } from './outreach.schemas';
@@ -286,7 +287,10 @@ export class SequencesService {
     const originals = ids.length
       ? await this.prisma.outreachMessage.findMany({ where: { id: { in: ids } }, select: { id: true, subject: true, body: true, address: true, classification: true, sentAt: true } })
       : [];
-    return items.map((m) => ({ ...m, replyTo: originals.find((o) => o.id === m.replyToId) ?? null }));
+    // Scheduled messages: say when each one is expected to go out, or why it is on hold.
+    const cfg = outreachConfig();
+    const now = new Date();
+    return items.map((m) => ({ ...m, ...forecastSend(cfg, m, now), replyTo: originals.find((o) => o.id === m.replyToId) ?? null }));
   }
 
   private findMessages(orgId: string, q: z.infer<typeof ListMessagesSchema>) {
@@ -305,7 +309,7 @@ export class SequencesService {
         contact: { select: { id: true, name: true, title: true } },
         step: { select: { position: true } },
         variant: { select: { label: true } },
-        enrollment: { select: { id: true, status: true, sequence: { select: { id: true, name: true } } } },
+        enrollment: { select: { id: true, status: true, sequence: { select: { id: true, name: true, status: true } } } },
       },
     });
   }

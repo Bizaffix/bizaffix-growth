@@ -5,7 +5,7 @@ import { useState } from 'react';
 import useSWR from 'swr';
 import { Mail, MessageCircle, Send } from 'lucide-react';
 import { api, fetcher } from '@/lib/api';
-import { timeAgo } from '@/lib/format';
+import { sendTime, timeAgo } from '@/lib/format';
 import type { Contact, Enrollment, OutreachMessage, SequenceListItem } from '@/lib/types';
 import { Button, Card, ErrorText, Select } from '@/components/ui';
 import { EnrollmentBadge, MessageStatusBadge, ReplyBadge } from '../../outreach/outreach-ui';
@@ -108,6 +108,12 @@ export function OutreachCard({ leadId, contacts, onChange }: { leadId: string; c
               {m.subject && <p className="mt-1 text-sm font-medium">{m.subject}</p>}
               <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-sm text-slate-600">{m.body}</p>
               {m.status === 'PENDING_APPROVAL' && <Link href="/outreach" className="text-xs font-medium text-amber-700">Review in Approvals →</Link>}
+              {m.status === 'QUEUED' && m.direction === 'OUTBOUND' && (
+                <p className="mt-1 text-xs text-slate-500">
+                  {m.expectedSendAt ? `Sends ${sendTime(m.expectedSendAt)}.` : `On hold: ${m.holdReason ?? 'waiting to send'}.`}{' '}
+                  <Link href="/outreach?tab=scheduled" className="font-medium text-brand-600">Edit in Scheduled →</Link>
+                </p>
+              )}
               {m.error && m.status !== 'SENT' && <p className="text-xs text-rose-600">{m.error}</p>}
             </li>
           ))}

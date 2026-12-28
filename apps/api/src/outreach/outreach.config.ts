@@ -94,12 +94,25 @@ export function outreachConfig(): OutreachConfig {
   };
 }
 
+type SendingWindow = Pick<OutreachConfig, 'sendHours' | 'sendDays' | 'timezone'>;
+
+const windowFormats = new Map<string, Intl.DateTimeFormat>();
+/** One formatter per timezone: building one is slow, and nextSendAt asks many times. Throws for an unknown timezone. */
+function windowFormat(timezone: string): Intl.DateTimeFormat {
+  let f = windowFormats.get(timezone);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: 'numeric', hourCycle: 'h23', weekday: 'short' });
+    windowFormats.set(timezone, f);
+  }
+  return f;
+}
+
 /** Is `now` inside the configured sending window (hours + weekdays, in the configured timezone)? */
-export function inSendingWindow(cfg: Pick<OutreachConfig, 'sendHours' | 'sendDays' | 'timezone'>, now = new Date()): boolean {
+export function inSendingWindow(cfg: SendingWindow, now = new Date()): boolean {
   let hour: number;
   let weekday: number;
   try {
-    const parts = new Intl.DateTimeFormat('en-US', { timeZone: cfg.timezone, hour: 'numeric', hourCycle: 'h23', weekday: 'short' }).formatToParts(now);
+    const parts = windowFormat(cfg.timezone).formatToParts(now);
     hour = Number(parts.find((p) => p.type === 'hour')?.value);
     const wd = parts.find((p) => p.type === 'weekday')?.value ?? '';
     weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(wd) + 1;
@@ -108,4 +121,58 @@ export function inSendingWindow(cfg: Pick<OutreachConfig, 'sendHours' | 'sendDay
     weekday = ((now.getDay() + 6) % 7) + 1;
   }
   return cfg.sendDays.includes(weekday) && hour >= cfg.sendHours[0] && hour < cfg.sendHours[1];
+}
+
+const QUARTER_HOUR = 15 * 60_000;
+
+/**
+ * The first moment at or after `from` that is inside the sending window: `from` itself when sending
+ * is open, otherwise when the window next opens. Every timezone is offset from UTC by a multiple of
+ * 15 minutes, so stepping by quarter hours lands exactly on the opening time.
+ */
+export function nextSendAt(cfg: SendingWindow, from = new Date()): Date | null {
+  if (inSendingWindow(cfg, from)) return from;
+  let t = Math.floor(from.getTime() / QUARTER_HOUR) * QUARTER_HOUR + QUARTER_HOUR;
+  for (let i = 0; i < 8 * 96; i++, t += QUARTER_HOUR) {
+    const d = new Date(t);
+    if (inSendingWindow(cfg, d)) return d;
+  }
+  return null;
+}
+
+export type SendForecast = {
+  /** When a message that is waiting to send is expected to go out; null when it is on hold or not waiting. */
+  expectedSendAt: Date | null;
+  /** Why it will not send until something changes. */
+  holdReason: string | null;
+};
+
+/**
+ * When a scheduled message will go out, following the same rules as the sender: answers to a lead go
+ * right away, sequence messages wait for the sending window, and nothing goes while the channel is
+ * not set up or the sequence is not running. The daily limit can still push a message later.
+ */
+export function forecastSend(
+  cfg: Pick<OutreachConfig, 'sendHours' | 'sendDays' | 'timezone' | 'smtp' | 'whatsapp'>,
+  m: {
+    direction: string;
+    status: string;
+    kind: string;
+    channel: string;
+    scheduledAt: Date | null;
+    enrollment?: { status: string; sequence: { status: string } } | null;
+  },
+  now = new Date(),
+): SendForecast {
+  if (m.direction !== 'OUTBOUND' || m.status !== 'QUEUED') return { expectedSendAt: null, holdReason: null };
+  if (m.channel === 'EMAIL' && !cfg.smtp) return { expectedSendAt: null, holdReason: 'Email sending is not set up yet' };
+  if (m.channel === 'WHATSAPP' && !cfg.whatsapp) return { expectedSendAt: null, holdReason: 'WhatsApp is not set up yet' };
+  const from = m.scheduledAt && m.scheduledAt > now ? m.scheduledAt : now;
+  if (m.kind === 'reply') return { expectedSendAt: from, holdReason: null };
+  if (m.enrollment && m.enrollment.status !== 'ACTIVE') return { expectedSendAt: null, holdReason: `The sequence is ${m.enrollment.status.toLowerCase()} for this lead` };
+  if (m.enrollment && m.enrollment.sequence.status !== 'ACTIVE') {
+    const s = m.enrollment.sequence.status;
+    return { expectedSendAt: null, holdReason: s === 'DRAFT' ? 'The sequence is still a draft. Activate it to send' : `The sequence is ${s.toLowerCase()}` };
+  }
+  return { expectedSendAt: nextSendAt(cfg, from), holdReason: null };
 }

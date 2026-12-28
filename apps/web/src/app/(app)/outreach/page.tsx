@@ -5,18 +5,19 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent, type ReactNode } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
-import { AlertTriangle, CalendarCheck, Check, Inbox, Mail, MessageCircle, PenLine, Plus, RefreshCw, Send, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, CalendarCheck, Check, Clock, Inbox, Mail, MessageCircle, PenLine, Plus, RefreshCw, Send, Sparkles, X } from 'lucide-react';
 import { api, fetcher } from '@/lib/api';
-import { timeAgo } from '@/lib/format';
+import { sendTime, timeAgo } from '@/lib/format';
 import type { Meeting, OutreachMessage, OutreachStatus, SequenceListItem } from '@/lib/types';
 import { Button, Card, EmptyState, ErrorText, Field, Input, PageHeader, Spinner, StageBadge, Textarea } from '@/components/ui';
 import { DAY_NAMES, MessageStatusBadge, pct, ReplyBadge, SequenceBadge } from './outreach-ui';
 
 const TABS = [
   { key: 'approvals', label: 'Approvals' },
+  { key: 'scheduled', label: 'Scheduled' },
   { key: 'replies', label: 'Replies' },
   { key: 'meetings', label: 'Meetings' },
-  { key: 'sent', label: 'Sent & scheduled' },
+  { key: 'sent', label: 'Sent' },
   { key: 'sequences', label: 'Sequences' },
   { key: 'setup', label: 'Setup' },
 ] as const;
@@ -64,11 +65,15 @@ function OutreachView() {
             {t.key === 'approvals' && !!status?.counts.pendingApproval && (
               <span className="rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">{status.counts.pendingApproval}</span>
             )}
+            {t.key === 'scheduled' && !!status?.counts.queued && (
+              <span className="rounded-full bg-sky-600 px-1.5 text-[11px] font-semibold text-white">{status.counts.queued}</span>
+            )}
           </button>
         ))}
       </div>
 
       {tab === 'approvals' && <Approvals onChange={refreshStatus} />}
+      {tab === 'scheduled' && <Scheduled status={status} onChange={refreshStatus} />}
       {tab === 'replies' && <Replies />}
       {tab === 'meetings' && <Meetings />}
       {tab === 'sent' && <Sent />}
@@ -214,6 +219,170 @@ function ApprovalCard({ message: m, onDone }: { message: OutreachMessage; onDone
   );
 }
 
+/* ---------------- Scheduled ---------------- */
+
+function Scheduled({ status, onChange }: { status?: OutreachStatus; onChange: () => void }) {
+  const { data, mutate } = useSWR<OutreachMessage[]>('/outreach/messages?status=QUEUED&direction=OUTBOUND&take=200', fetcher, { refreshInterval: 30_000 });
+  if (!data) return <Spinner />;
+  if (!data.length) {
+    return (
+      <Card>
+        <EmptyState
+          title="Nothing scheduled"
+          description="Approved messages and automatic follow-ups wait here until they are sent. You can still edit or cancel them."
+        />
+      </Card>
+    );
+  }
+  const refresh = async () => {
+    await mutate();
+    onChange();
+  };
+  const l = status?.limits;
+  const days = l && (l.sendDays.length === 7 ? 'every day' : l.sendDays.join() === '1,2,3,4,5' ? 'Mon–Fri' : l.sendDays.map((d) => DAY_NAMES[d]).join(', '));
+  return (
+    <div className="space-y-4">
+      {l && (
+        <p className="text-sm text-slate-500">
+          Messages go out {l.sendHours[0]}:00–{l.sendHours[1]}:00, {days} ({l.timezone} time), up to {l.perMinute} a minute and {l.dailyLimit} a day.{' '}
+          {l.inWindowNow ? 'Sending is open now.' : 'Sending is closed right now.'} Times below are in your own time zone.
+        </p>
+      )}
+      {l && l.sentLast24h >= l.dailyLimit && (
+        <Card className="flex items-start gap-3 border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+          <p>The daily limit of {l.dailyLimit} emails is reached, so emails below go out later than shown, as earlier sends pass the 24-hour mark.</p>
+        </Card>
+      )}
+      {data.map((m) => (
+        <ScheduledCard key={m.id} message={m} onDone={refresh} />
+      ))}
+    </div>
+  );
+}
+
+function ScheduledCard({ message: m, onDone }: { message: OutreachMessage; onDone: () => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [subject, setSubject] = useState(m.subject ?? '');
+  const [body, setBody] = useState(m.body);
+  const [busy, setBusy] = useState<'' | 'save' | 'cancel'>('');
+  const [error, setError] = useState('');
+  const template = m.channel === 'WHATSAPP' && m.body.startsWith('[Template');
+
+  // Start from the saved text: it may have changed since this card was first shown.
+  function startEditing() {
+    setSubject(m.subject ?? '');
+    setBody(m.body);
+    setEditing(true);
+  }
+
+  function stopEditing() {
+    setSubject(m.subject ?? '');
+    setBody(m.body);
+    setError('');
+    setEditing(false);
+  }
+
+  async function save() {
+    setBusy('save');
+    setError('');
+    try {
+      await api(`/outreach/messages/${m.id}`, { method: 'PATCH', json: m.channel === 'EMAIL' ? { subject, body } : { body } });
+      await onDone();
+      setEditing(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function cancelMessage() {
+    const what = m.kind === 'reply' ? 'This reply will not be sent.' : 'It will not be sent, and the sequence stops for this lead.';
+    if (!confirm(`Cancel this message to ${m.address}? ${what}`)) return;
+    setBusy('cancel');
+    setError('');
+    try {
+      await api(`/outreach/messages/${m.id}/reject`, { method: 'POST' });
+      await onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy('');
+    }
+  }
+
+  return (
+    <Card className="p-5">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            {m.channel === 'EMAIL' ? <Mail size={16} className="text-slate-400" /> : <MessageCircle size={16} className="text-emerald-600" />}
+            {m.lead ? (
+              <Link href={`/leads/${m.lead.id}`} className="font-medium hover:text-brand-600">{m.lead.company.name}</Link>
+            ) : (
+              <span className="font-medium">Unknown lead</span>
+            )}
+            {m.kind === 'reply' && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700">Reply to lead</span>}
+          </div>
+          <p className="mt-1 text-sm text-slate-500">
+            To {m.contact?.name ? `${m.contact.name} · ` : ''}{m.address}
+            {m.enrollment && ` · ${m.enrollment.sequence.name}`}
+            {m.step && ` · step ${m.step.position + 1}`}
+          </p>
+        </div>
+        <span className={clsx('flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium', m.expectedSendAt ? 'bg-sky-100 text-sky-700' : 'bg-amber-100 text-amber-800')}>
+          <Clock size={14} /> {m.expectedSendAt ? `Sends ${sendTime(m.expectedSendAt)}` : `On hold: ${m.holdReason ?? 'waiting to send'}`}
+        </span>
+      </div>
+
+      {m.error && <p className="mb-3 text-xs text-rose-600">Last try failed: {m.error}</p>}
+
+      {editing ? (
+        <>
+          {m.channel === 'EMAIL' && (
+            <Field label="Subject">
+              <Input value={subject} onChange={(e) => setSubject(e.target.value)} />
+            </Field>
+          )}
+          <div className="mt-3">
+            <Field label="Message" hint={m.channel === 'EMAIL' && m.kind !== 'reply' ? 'An unsubscribe link and your postal address are added at the bottom automatically.' : undefined}>
+              <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={Math.min(16, Math.max(6, body.split('\n').length + 1))} />
+            </Field>
+          </div>
+        </>
+      ) : (
+        <div className="rounded-lg bg-slate-50 px-4 py-3">
+          {m.subject && <p className="text-sm font-medium">{m.subject}</p>}
+          <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-sm text-slate-600">{m.body}</p>
+        </div>
+      )}
+
+      <div className="mt-3"><ErrorText>{error}</ErrorText></div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {editing ? (
+          <>
+            <Button onClick={save} disabled={!!busy || !body.trim()}>
+              <Check size={16} /> {busy === 'save' ? 'Saving…' : 'Save changes'}
+            </Button>
+            <Button variant="secondary" onClick={stopEditing} disabled={!!busy}>Discard changes</Button>
+          </>
+        ) : (
+          <>
+            {!template && (
+              <Button variant="secondary" onClick={startEditing} disabled={!!busy}>
+                <PenLine size={16} /> Edit
+              </Button>
+            )}
+            <Button variant="ghost" onClick={cancelMessage} disabled={!!busy} className="text-rose-600 hover:bg-rose-50">
+              <X size={16} /> {busy === 'cancel' ? 'Cancelling…' : 'Cancel message'}
+            </Button>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 /* ---------------- Replies ---------------- */
 
 function Replies() {
@@ -326,13 +495,14 @@ function Meetings() {
   );
 }
 
-/* ---------------- Sent & scheduled ---------------- */
+/* ---------------- Sent ---------------- */
 
 function Sent() {
   const { data } = useSWR<OutreachMessage[]>('/outreach/messages?direction=OUTBOUND&take=200', fetcher, { refreshInterval: 30_000 });
   if (!data) return <Spinner />;
-  const rows = data.filter((m) => m.status !== 'PENDING_APPROVAL');
-  if (!rows.length) return <Card><EmptyState title="Nothing sent yet" description="Approved messages and automatic follow-ups appear here." /></Card>;
+  // Messages still waiting have their own tabs: Approvals and Scheduled.
+  const rows = data.filter((m) => m.status !== 'PENDING_APPROVAL' && m.status !== 'QUEUED');
+  if (!rows.length) return <Card><EmptyState title="Nothing sent yet" description="Messages appear here once they are sent. Those still waiting are under Scheduled." /></Card>;
   return (
     <Card className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -364,7 +534,7 @@ function Sent() {
               <td className="px-3 py-3 text-slate-600">{m.openedAt ? `${m.openCount}×` : '—'}</td>
               <td className="px-3 py-3">{m.replyClass ? <ReplyBadge value={m.replyClass} /> : '—'}</td>
               <td className="whitespace-nowrap px-5 py-3 text-slate-500">
-                {m.sentAt ? timeAgo(m.sentAt) : m.status === 'QUEUED' ? 'next send window' : timeAgo(m.createdAt)}
+                {timeAgo(m.sentAt ?? m.createdAt)}
               </td>
             </tr>
           ))}
