@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import useSWR from 'swr';
 import { ArrowLeft, Bot, ExternalLink, Gauge, Sparkles, User } from 'lucide-react';
-import { BIZAFFIX_SERVICES, LEAD_PRIORITIES, LEAD_STAGES, LEAD_STAGE_LABELS, type BizaffixServiceKey } from '@bizaffix/shared';
+import { BIZAFFIX_SERVICES, LEAD_PRIORITIES, LEAD_STAGES, LEAD_STAGE_LABELS, leadSourceLabel, type BizaffixServiceKey } from '@bizaffix/shared';
 import { api, fetcher } from '@/lib/api';
 import { money, scoreBg, scoreColor, timeAgo } from '@/lib/format';
 import type { LeadDetail } from '@/lib/types';
@@ -228,7 +228,8 @@ export default function LeadDetailPage() {
               <div className="flex justify-between"><dt className="text-slate-500">Owner</dt><dd>{lead.owner?.name ?? '—'}</dd></div>
               <div className="flex justify-between"><dt className="text-slate-500">Interested in</dt><dd>{lead.interestedService ?? '—'}</dd></div>
               <div className="flex justify-between"><dt className="text-slate-500">Phone</dt><dd>{c.phone ?? '—'}</dd></div>
-              <div className="flex justify-between"><dt className="text-slate-500">Source</dt><dd>{c.source.replace('_', ' ')}</dd></div>
+              <div className="flex justify-between"><dt className="text-slate-500">Source</dt><dd>{leadSourceLabel(lead.lastInboundSource ?? c.source)}</dd></div>
+              {lead.lastInboundAt && <div className="flex justify-between"><dt className="text-slate-500">Last enquiry</dt><dd>{timeAgo(lead.lastInboundAt)}</dd></div>}
               {c.placeRating != null && <div className="flex justify-between"><dt className="text-slate-500">Google rating</dt><dd>{c.placeRating}★ ({c.placeReviewCount})</dd></div>}
               <div className="flex justify-between"><dt className="text-slate-500">Created</dt><dd>{new Date(lead.createdAt).toLocaleDateString()}</dd></div>
             </dl>

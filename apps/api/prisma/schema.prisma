@@ -206,6 +206,10 @@ model Lead {
   /// Output of the Lead Qualification Agent: { reasons: string[], breakdown: {...} }
   qualification     Json?
   qualifiedAt       DateTime?
+  /// Source of the latest enquiry the person sent themselves (website, compass). The CRM shows it
+  /// instead of the company's source, which is only set when the company is first added.
+  lastInboundSource String?
+  lastInboundAt     DateTime?
   ownerId           String?
   createdAt         DateTime     @default(now())
   updatedAt         DateTime     @updatedAt
