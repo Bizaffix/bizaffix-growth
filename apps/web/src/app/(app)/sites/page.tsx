@@ -10,7 +10,7 @@ import { AUDIT_CATEGORY_LABELS, type AuditCategory, type AuditFinding } from '@b
 import { api, fetcher } from '@/lib/api';
 import { scoreBg, scoreColor, timeAgo, timeUntil } from '@/lib/format';
 import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, PageHeader, Select, Spinner } from '@/components/ui';
-import { SlackCard, UptimePanel, type UptimeSite } from './uptime-panel';
+import { SlackCard, UptimePanel, WhatsAppCard, type UptimeSite } from './uptime-panel';
 
 interface Comparison {
   previousScore: number | null;
@@ -47,10 +47,11 @@ function SitesView() {
     <>
       <PageHeader
         title="My Websites"
-        description="Websites you look after. Uptime is checked every few minutes (alerts with the exact fault, also on Slack), and a full audit runs every day."
+        description="Websites you look after. Uptime is checked every minute (alerts with the exact fault, also on Slack and WhatsApp), and a full audit runs every day."
         actions={!adding && <Button onClick={() => setAdding(true)}><Plus size={16} /> Add website</Button>}
       />
       <SlackCard />
+      <WhatsAppCard />
       {adding && <AddSite timezone={data?.timezone ?? ''} onDone={async () => { setAdding(false); await mutate(); }} onCancel={() => setAdding(false)} />}
       {!data ? (
         <Spinner />
@@ -147,7 +148,7 @@ function SiteCard({ site: s, timezone, highlight, onChange }: { site: Site; time
     setError('');
     try {
       if (kind === 'run') await api(`/sites/${s.id}/run`, { method: 'POST' });
-      if (kind === 'toggle') await api(`/sites/${s.id}`, { method: 'PUT', json: { url: s.url, name: s.name, runHour: s.runHour, enabled: !s.enabled } });
+      if (kind === 'toggle') await api(`/sites/${s.id}`, { method: 'PUT', json: { url: s.url, name: s.name, runHour: s.runHour, enabled: !s.enabled, uptimeEnabled: s.uptimeEnabled, uptimeIntervalMin: s.uptimeIntervalMin, keyword: s.keyword } });
       if (kind === 'delete') {
         if (!confirm(`Stop monitoring ${s.name}? Its daily check history is deleted too.`)) return setBusy('');
         await api(`/sites/${s.id}`, { method: 'DELETE' });

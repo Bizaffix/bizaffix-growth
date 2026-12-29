@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
-import { Activity, AlertOctagon, Lock, MessageSquareShare, RefreshCw, Settings2 } from 'lucide-react';
+import { Activity, AlertOctagon, Lock, MessageCircle, MessageSquareShare, RefreshCw, Settings2 } from 'lucide-react';
 import { api, fetcher } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { Button, Card, ErrorText, Field, Input, Select } from '@/components/ui';
@@ -265,6 +265,112 @@ export function SlackCard() {
             <Input type="password" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://hooks.slack.com/services/…" className="min-w-0 flex-1" />
             <Button onClick={() => act('save')} disabled={!url.trim() || !!busy}>{busy === 'save' ? 'Connecting…' : 'Save & send test'}</Button>
           </div>
+        </div>
+      )}
+      {msg && <p className="mt-2 text-sm text-emerald-700">{msg}</p>}
+      <ErrorText>{error}</ErrorText>
+    </Card>
+  );
+}
+
+interface WhatsAppSettings {
+  numbers: string[];
+  template: string;
+  language: string;
+  serverReady: boolean;
+}
+
+/** Phones that get website alerts on WhatsApp (Meta Cloud API, approved template). */
+export function WhatsAppCard() {
+  const { data, mutate } = useSWR<WhatsAppSettings>('/notifications/whatsapp', fetcher);
+  const [open, setOpen] = useState(false);
+  const [numbers, setNumbers] = useState('');
+  const [template, setTemplate] = useState('');
+  const [language, setLanguage] = useState('');
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  if (!data) return null;
+  const connected = data.numbers.length > 0;
+
+  function toggle() {
+    if (!open) {
+      setNumbers(data!.numbers.join(', '));
+      setTemplate(data!.template);
+      setLanguage(data!.language);
+    }
+    setOpen(!open);
+  }
+
+  async function act(kind: 'save' | 'test' | 'remove') {
+    setBusy(kind);
+    setMsg('');
+    setError('');
+    try {
+      if (kind === 'save') {
+        await api('/notifications/whatsapp', { method: 'PUT', json: { numbers: numbers.split(/[,;\n]/).map((n) => n.trim()).filter(Boolean), template, language } });
+        setOpen(false);
+        setMsg('Saved. Send a test to check it arrives.');
+      }
+      if (kind === 'test') {
+        await api('/notifications/whatsapp/test', { method: 'POST' });
+        setMsg('WhatsApp accepted the test message. It should arrive in a few seconds.');
+      }
+      if (kind === 'remove') {
+        await api('/notifications/whatsapp', { method: 'PUT', json: { numbers: [] } });
+        setOpen(false);
+      }
+      await mutate();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <Card className="mb-5 p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <MessageCircle size={18} className={connected && data.serverReady ? 'text-emerald-600' : 'text-slate-400'} />
+        <p className="text-sm">
+          <b>WhatsApp alerts:</b>{' '}
+          {!connected ? (
+            <span className="text-slate-500">not connected</span>
+          ) : data.serverReady ? (
+            <span className="text-emerald-700">on for {data.numbers.join(', ')} (down / back up / SSL)</span>
+          ) : (
+            <span className="text-amber-800">numbers saved, but not sending yet</span>
+          )}
+        </p>
+        <div className="ml-auto flex flex-wrap gap-2">
+          {connected && (
+            <>
+              <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => act('test')} disabled={!!busy || !data.serverReady}>{busy === 'test' ? 'Sending…' : 'Send test'}</Button>
+              <Button variant="ghost" className="px-2 py-1 text-xs text-rose-600" onClick={() => act('remove')} disabled={!!busy}>Disconnect</Button>
+            </>
+          )}
+          <Button variant="secondary" className="px-2.5 py-1 text-xs" onClick={toggle} aria-expanded={open}>
+            <Activity size={14} /> {connected ? 'Change' : 'Connect WhatsApp'}
+          </Button>
+        </div>
+      </div>
+      {!data.serverReady && (connected || open) && (
+        <p className="mt-2 text-sm text-amber-800">WhatsApp is not set up on the server. Add WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN to the API settings and restart it.</p>
+      )}
+      {open && (
+        <div className="mt-3 space-y-3 border-t border-slate-100 pt-3 text-sm">
+          <p className="text-slate-600">
+            In Meta’s WhatsApp Manager, create a <b>Utility</b> message template with this body and wait for approval:
+          </p>
+          <pre className="whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{'Website alert: {{1}}\nDetails: {{2}}\nWebsite: {{3}}\nSent by Bizaffix website monitoring.'}</pre>
+          <div className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr]">
+            <Field label="WhatsApp numbers" hint="With country code. Up to 5, separated by commas.">
+              <Input value={numbers} onChange={(e) => setNumbers(e.target.value)} placeholder="+923001234567" />
+            </Field>
+            <Field label="Template name"><Input value={template} onChange={(e) => setTemplate(e.target.value)} placeholder="website_alert" /></Field>
+            <Field label="Template language" hint="As shown in Meta, e.g. en or en_US."><Input value={language} onChange={(e) => setLanguage(e.target.value)} placeholder="en" /></Field>
+          </div>
+          <Button onClick={() => act('save')} disabled={!numbers.trim() || !!busy}>{busy === 'save' ? 'Saving…' : 'Save'}</Button>
         </div>
       )}
       {msg && <p className="mt-2 text-sm text-emerald-700">{msg}</p>}

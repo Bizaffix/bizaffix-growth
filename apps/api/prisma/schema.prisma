@@ -63,6 +63,11 @@ model Organization {
   slackWebhookEncrypted String?
   /// Also post each daily website audit summary to Slack.
   slackDailySummary     Boolean @default(true)
+  /// Phones (E.164, e.g. +923001234567) that get website alerts on WhatsApp.
+  whatsappAlertNumbers  String[] @default([])
+  /// Meta-approved template for website alerts; body values: title, details, website URL.
+  whatsappAlertTemplate String?
+  whatsappAlertLanguage String   @default("en")
   members    Membership[]
   companies  Company[]
   contacts   Contact[]
@@ -644,7 +649,7 @@ model MonitoredSite {
   /* ---- Uptime monitoring (every few minutes) ---- */
   uptimeEnabled       Boolean   @default(true)
   /// Minutes between uptime checks.
-  uptimeIntervalMin   Int       @default(5)
+  uptimeIntervalMin   Int       @default(1)
   /// Text that must appear on the page (catches blank / hacked / error pages that still return 200).
   keyword             String?
   nextUptimeAt        DateTime?
