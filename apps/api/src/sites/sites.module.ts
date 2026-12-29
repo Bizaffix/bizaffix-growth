@@ -20,7 +20,7 @@ const SiteSchema = z.object({
   enabled: z.boolean().default(true),
   runHour: z.number().int().min(0).max(23).default(7),
   uptimeEnabled: z.boolean().default(true),
-  uptimeIntervalMin: z.union([z.literal(1), z.literal(2), z.literal(5), z.literal(10), z.literal(15), z.literal(30), z.literal(60)]).default(5),
+  uptimeIntervalMin: z.union([z.literal(1), z.literal(2), z.literal(5), z.literal(10), z.literal(15), z.literal(30), z.literal(60)]).default(1),
   keyword: z.string().trim().max(120).nullable().optional(),
 });
 type SiteInput = z.infer<typeof SiteSchema>;

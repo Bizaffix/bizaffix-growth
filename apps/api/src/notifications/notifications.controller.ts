@@ -4,8 +4,14 @@ import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { ZodPipe } from '../common/zod-validation.pipe';
 import { NOTIFICATION_TYPES, NotificationsService } from './notifications.service';
 import { SlackService } from './slack.service';
+import { MAX_ALERT_NUMBERS, WhatsAppAlertsService } from './whatsapp-alerts.service';
 
 const SlackSchema = z.object({ webhookUrl: z.string().max(500).nullable().optional(), dailySummary: z.boolean().optional() });
+const WhatsAppSchema = z.object({
+  numbers: z.array(z.string().max(40)).max(MAX_ALERT_NUMBERS).optional(),
+  template: z.string().max(512).optional(),
+  language: z.string().max(10).optional(),
+});
 
 const SubscriptionSchema = z.object({
   endpoint: z.url().max(2000),
@@ -19,6 +25,7 @@ export class NotificationsController {
   constructor(
     private readonly notifications: NotificationsService,
     private readonly slack: SlackService,
+    private readonly whatsapp: WhatsAppAlertsService,
   ) {}
 
   @Get()
@@ -83,6 +90,27 @@ export class NotificationsController {
   @HttpCode(200)
   slackTest(@CurrentUser() user: AuthUser) {
     return this.slack.test(user.organizationId);
+  }
+
+  /* ---------------- WhatsApp ---------------- */
+
+  /** Only admins see the full phone numbers. */
+  @Get('whatsapp')
+  whatsappSettings(@CurrentUser() user: AuthUser) {
+    return this.whatsapp.settings(user.organizationId, user.role !== 'ADMIN');
+  }
+
+  @Roles('ADMIN')
+  @Put('whatsapp')
+  setWhatsapp(@CurrentUser() user: AuthUser, @Body(new ZodPipe(WhatsAppSchema)) body: z.infer<typeof WhatsAppSchema>) {
+    return this.whatsapp.update(user.organizationId, body);
+  }
+
+  @Roles('ADMIN', 'SALES')
+  @Post('whatsapp/test')
+  @HttpCode(200)
+  whatsappTest(@CurrentUser() user: AuthUser) {
+    return this.whatsapp.test(user.organizationId);
   }
 
   @Post('test')
